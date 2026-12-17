@@ -43,56 +43,62 @@ else
 		echo "re-cs-08 partname already patched: $DTS_FILE"
 	fi
 
-	#RE-CS-08: SFP 口(ppe_sfp)改为 fixed-link 2500base-x
-	if grep -q 'ppe_sfp: port@2' "$DTS_FILE"; then
-		if sed -n '/ppe_sfp: port@2 {/,/};/p' "$DTS_FILE" | grep -q 'fixed-link'; then
-			echo "re-cs-08 sfp: fixed-link already present; skipping"
-		else
-			#1) 节点范围内(缩进容错)：删 in-band 与 sfp 句柄，phy-mode 固定 2500base-x
-			sed -i '/ppe_sfp: port@2 {/,/};/{
-				/^[[:space:]]*managed = "in-band-status";[[:space:]]*$/d
-				/^[[:space:]]*qcom,sfp-force-sgmii/d
-				/^[[:space:]]*sfp = <&sfp0>;[[:space:]]*$/d
-				s/phy-mode = "[^"]*"/phy-mode = "2500base-x"/
-			}' "$DTS_FILE"
-
-			#2) 按花括号深度找到节点自身的收尾 };，在其前一行插入 fixed-link；
-			#   缩进由收尾行推导，不硬写 Tab 个数
-			awk '
-				BEGIN { inblk = 0; depth = 0 }
-				{
-					if (!inblk) {
-						print
-						if ($0 ~ /ppe_sfp: port@2/) { inblk = 1; depth = 1 }
-						next
-					}
-					buf = $0
-					depth += gsub(/\{/, "{", buf) - gsub(/\}/, "}", buf)
-					if (depth <= 0) {
-						match($0, /^[ \t]*/)
-						ind = substr($0, 1, RLENGTH) "\t"
-						print ind "fixed-link {"
-						print ind "\tspeed = <2500>;"
-						print ind "\tfull-duplex;"
-						print ind "};"
-						inblk = 0
-					}
-					print
-				}
-			' "$DTS_FILE" > "$DTS_FILE.tmp" && mv -f "$DTS_FILE.tmp" "$DTS_FILE"
-
-			#3) 校验：phy-mode 与 fixed-link 都必须落在节点内，否则显式报错不假装成功
-			#   (区间回显会在 fixed-link 自身 }; 处截断，故只用于校验，展示用 grep -A)
-			NODE_TXT="$(sed -n '/ppe_sfp: port@2 {/,/};/p' "$DTS_FILE")"
-			if grep -q 'fixed-link' <<<"$NODE_TXT" && grep -q 'phy-mode = "2500base-x"' <<<"$NODE_TXT"; then
-				echo "re-cs-08 sfp: patched to fixed-link 2500base-x"
+	#RE-CS-08 SFP：上游 DTS 已用 phylink + sfp 节点自动识别 1000BASE-X / 2500BASE-X /
+	#10GBASE-R，默认保留这套自适应逻辑。只有猫棒上报异常导致不起链或频繁掉线时，才在
+	#Config/BASE.txt 打开 CONFIG_WRT_SFP_FIXED_2G5=y 回退到固定 2500base-x。
+	BASE_CFG="${GITHUB_WORKSPACE:-$PWD}/Config/BASE.txt"
+	if grep -q '^CONFIG_WRT_SFP_FIXED_2G5=y' "$BASE_CFG" 2>/dev/null; then
+		if grep -q 'ppe_sfp: port@2' "$DTS_FILE"; then
+			if sed -n '/ppe_sfp: port@2 {/,/};/p' "$DTS_FILE" | grep -q 'fixed-link'; then
+				echo "re-cs-08 sfp: fixed-link already present; skipping"
 			else
-				echo "::error::re-cs-08 sfp patch FAILED (DTS layout changed); 光口仍会不起链，请检查 ppe_sfp 节点排版"
+				#1) 节点范围内(缩进容错)：删 in-band 与 sfp 句柄，phy-mode 固定 2500base-x
+				sed -i '/ppe_sfp: port@2 {/,/};/{
+					/^[[:space:]]*managed = "in-band-status";[[:space:]]*$/d
+					/^[[:space:]]*qcom,sfp-force-sgmii/d
+					/^[[:space:]]*sfp = <&sfp0>;[[:space:]]*$/d
+					s/phy-mode = "[^"]*"/phy-mode = "2500base-x"/
+				}' "$DTS_FILE"
+
+				#2) 按花括号深度找到节点自身的收尾 };，在其前一行插入 fixed-link；
+				#   缩进由收尾行推导，不硬写 Tab 个数
+				awk '
+					BEGIN { inblk = 0; depth = 0 }
+					{
+						if (!inblk) {
+							print
+							if ($0 ~ /ppe_sfp: port@2/) { inblk = 1; depth = 1 }
+							next
+						}
+						buf = $0
+						depth += gsub(/\{/, "{", buf) - gsub(/\}/, "}", buf)
+						if (depth <= 0) {
+							match($0, /^[ \t]*/)
+							ind = substr($0, 1, RLENGTH) "\t"
+							print ind "fixed-link {"
+							print ind "\tspeed = <2500>;"
+							print ind "\tfull-duplex;"
+							print ind "};"
+							inblk = 0
+						}
+						print
+					}
+				' "$DTS_FILE" > "$DTS_FILE.tmp" && mv -f "$DTS_FILE.tmp" "$DTS_FILE"
+
+				#3) 校验：phy-mode 与 fixed-link 都必须落在节点内，否则显式报错不假装成功
+				NODE_TXT="$(sed -n '/ppe_sfp: port@2 {/,/};/p' "$DTS_FILE")"
+				if grep -q 'fixed-link' <<<"$NODE_TXT" && grep -q 'phy-mode = "2500base-x"' <<<"$NODE_TXT"; then
+					echo "re-cs-08 sfp: patched to fixed-link 2500base-x"
+				else
+					echo "::error::re-cs-08 sfp patch FAILED (DTS layout changed); 请检查 ppe_sfp 节点排版"
+				fi
+				grep -n -A28 'ppe_sfp: port@2' "$DTS_FILE"
 			fi
-			grep -n -A28 'ppe_sfp: port@2' "$DTS_FILE"
+		else
+			echo "::warning::re-cs-08 ppe_sfp node not found; sfp patch SKIPPED"
 		fi
 	else
-		echo "::warning::re-cs-08 ppe_sfp node not found; sfp patch SKIPPED"
+		echo "re-cs-08 sfp: 保留上游 phylink 自适应（1000BASE-X / 2500BASE-X / 10GBASE-R）"
 	fi
 fi
 

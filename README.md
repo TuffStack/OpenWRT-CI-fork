@@ -63,10 +63,22 @@ https://drive.wrt.moe/uboot/mediatek
 
 所有固件走同一条 `IPQ53XX-Build` 流水线，共用同一台自托管 runner，`max-parallel: 1` 串行构建。
 
-ER2 的硬件修补（MAC 分区名 factory→0:ART、SFP 改 fixed-link 2500base-x、内核 FIT 改 lzma）
-对两套源码同样生效；大雕源码的 re-cs-08 是 KERNEL_SIZE 7168k，比自用版更宽松。
+ER2 的硬件修补（MAC 分区名 factory→0:ART、内核 FIT 改 lzma）对两套源码同样生效；
+大雕源码的 re-cs-08 是 KERNEL_SIZE 7168k，比自用版更宽松。
 
-全系默认带 Docker；MosDNS 默认不安装。
+### SFP / 猫棒自适应
+
+光口默认保留上游 DTS 的 `phylink + sfp` 逻辑，插入猫棒后自动选择 1000BASE-X /
+2500BASE-X / 10GBASE-R，不再强制 2500base-x。上游 `02_network` 已把 `sfp` 和
+`lan1~lan3` 一起放进 `br-lan`，管理地址 `192.168.1.1` 与猫棒后台 `192.168.1.10`
+同网段，可直接访问。
+
+个别猫棒速率上报异常导致不起链或频繁掉线时，在 `Config/BASE.txt` 取消
+`CONFIG_WRT_SFP_FIXED_2G5=y` 的注释，即可回退到固定 2500base-x；这是兼容兜底，
+不是默认行为。
+
+全系默认带 Docker；MosDNS 默认不安装。安装 Docker 前注意 rootfs 空间，空间不足时
+需要在设备上扩展分区（涉及 GPT 修改，请先备份），CI 不会自动改分区表。
 
 四个固件都由 `Config/builds.json` 的 `builds` 数组驱动；要增加或调整组合，只改清单即可。
 
