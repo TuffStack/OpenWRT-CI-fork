@@ -10,22 +10,16 @@ on:
       WRT_CONFIG:
         required: true
         type: string
-      WRT_THEME:
+      WRT_PROFILE:
+        description: '插件组合名，对应 Config/builds.json 的 profiles'
         required: true
         type: string
-      WRT_NAME:
+      WRT_PACKAGES:
+        description: '该固件的插件包清单（JSON 数组字符串）'
         required: true
         type: string
-      WRT_SSID:
-        required: true
-        type: string
-      WRT_WORD:
-        required: true
-        type: string
-      WRT_IP:
-        required: true
-        type: string
-      WRT_PW:
+      WRT_FEEDS:
+        description: '该固件需要的包源（JSON 数组字符串）'
         required: true
         type: string
       WRT_REPO:
@@ -36,9 +30,6 @@ on:
         type: string
       WRT_SOURCE:
         required: true
-        type: string
-      WRT_PACKAGE:
-        required: false
         type: string
       WRT_TEST:
         required: false
@@ -53,17 +44,19 @@ on:
 env:
   GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
   WRT_CONFIG: ${{inputs.WRT_CONFIG}}
-  WRT_THEME: ${{inputs.WRT_THEME}}
-  WRT_NAME: ${{inputs.WRT_NAME}}
-  WRT_SSID: ${{inputs.WRT_SSID}}
-  WRT_WORD: ${{inputs.WRT_WORD}}
-  WRT_IP: ${{inputs.WRT_IP}}
-  WRT_PW: ${{inputs.WRT_PW}}
+  WRT_PROFILE: ${{inputs.WRT_PROFILE}}
+  WRT_PACKAGES: ${{inputs.WRT_PACKAGES}}
+  WRT_FEEDS: ${{inputs.WRT_FEEDS}}
   WRT_REPO: ${{inputs.WRT_REPO}}
   WRT_BRANCH: ${{inputs.WRT_BRANCH}}
   WRT_SOURCE: ${{inputs.WRT_SOURCE}}
-  WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_TEST: ${{inputs.WRT_TEST}}
+  WRT_THEME: vantage
+  WRT_NAME: OWRT
+  WRT_SSID: OWRT
+  WRT_WORD: '12345678'
+  WRT_IP: 192.168.1.1
+  WRT_PW: 无
   WRT_ROOT: /mnt/wrt
   CCACHE_MAXSIZE: 50G
   WRT_CLEAN: ${{inputs.WRT_CLEAN}}
@@ -77,7 +70,7 @@ env:
 
 jobs:
   core:
-    name: ${{inputs.WRT_SOURCE}}
+    name: ${{inputs.WRT_CONFIG}}
     runs-on: self-hosted
     steps:
       - name: Checkout Projects
@@ -100,11 +93,24 @@ jobs:
 
           # Debian 宿主机依赖自检：缺工具时提前告警，避免编译中后期深处失败浪费缓存
           DEPS_MISSING=""
-          for t in git ccache g++ make file python3 jq dos2unix; do
+          for t in git ccache g++ make file python3 dos2unix; do
             command -v "$t" > /dev/null || DEPS_MISSING="$DEPS_MISSING $t"
           done
           if [ -n "$DEPS_MISSING" ]; then
-            echo "::warning::缺少编译依赖:$DEPS_MISSING (Debian: sudo apt install -y git ccache build-essential file python3 jq dos2unix)"
+            echo "::warning::缺少编译依赖:$DEPS_MISSING (Debian: sudo apt install -y git ccache build-essential file python3 dos2unix)"
+          fi
+
+          # 内核 oldconfig 会调用 pahole --version；缺 libdw.so.1 时它输出为空，
+          # init/Kconfig 的 $(shell,...) 展开为空会直接 syntax error。提前告警，
+          # 免得每次都等到 toolchain/kernel-headers 才暴露。
+          if command -v pahole > /dev/null 2>&1; then
+            pahole --version > /dev/null 2>&1 || \
+              echo "::warning::宿主机 pahole 无法执行：检查 libdw.so.1 或重建 tools/elfutils"
+          elif ! ldconfig -p 2>/dev/null | grep -q 'libdw\.so\.1'; then
+            # make 实际调用 staging_dir/host/bin/pahole（系统可以不装 dwarves）。
+            # libdw1 与 libelf1 来自同一 elfutils 源码包，必须严格同版本；
+            # bookworm main 0.188 与 backports 0.192 混装时 apt 会直接拒绝安装。
+            echo "::warning::宿主机找不到 libdw.so.1：装 libdw1 须与 libelf1 同版本，或重建 tools/elfutils"
           fi
 
           # 基础工具自检：sed 挂掉会导致 prepare-tmpinfo 必失败
@@ -120,23 +126,24 @@ jobs:
       - name: Initialization Values
         id: initialize-values
         run: |
-          WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?=\=y)' "./Config/$WRT_CONFIG.txt")
-          WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?=\=y)" "./Config/$WRT_CONFIG.txt")
+          BASE_CFG="$GITHUB_WORKSPACE/Config/BASE.txt"
+          [ -f "$BASE_CFG" ] || { echo "::error::缺少 $BASE_CFG"; exit 1; }
+          WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[^=_]+(?=\=y)' "$BASE_CFG")
+          WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[^=_]+(?=\=y)" "$BASE_CFG")
+          [ -n "$WRT_TARGET" ] && [ -n "$WRT_SUBTARGET" ] || { echo "::error::无法从 BASE.txt 解析目标平台"; exit 1; }
           WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
           WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
           WRT_CACHE_TARGET="$WRT_TARGET-$WRT_SUBTARGET"
           WRT_CACHE_PREFIX="wrt-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_CACHE_TARGET"
-          WRT_WIFI=$(grep -oE 'WIFI-(YES|NO)$' <<< "${WRT_CONFIG^^}" || true); WRT_WIFI=${WRT_WIFI:-none}
 
+          # 产物命名只依赖 WRT_CONFIG + WRT_DATE；WRT_CONFIG 已编码上游与插件组合
           {
-            echo "WRT_INFO=${WRT_SOURCE%%/*}"
             echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}"
             echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")"
             echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
             echo "WRT_CACHE_TARGET=$WRT_CACHE_TARGET"
             echo "WRT_SUBTARGET=$WRT_SUBTARGET"
             echo "WRT_TARGET=$WRT_TARGET"
-            echo "WRT_WIFI=wifi-no"
             echo "WRT_KVER=none"
             echo "WRT_LIST=none"
           } >> "$GITHUB_ENV"
@@ -164,6 +171,20 @@ jobs:
             -e feeds -e staging_dir -e build_dir -e tmp -e logs -e bin \
             -e dl -e .ccache -e key-build -e key-build.pub -e key-build.ucert
 
+          # build_dir 跨构建保留；一旦被 sudo / 其它用户写过，里面会留下非 runner
+          # 属主的目录，make 在里面 touch .prepared..._check 会直接 Permission denied
+          #（典型症状：tools/firmware-utils failed to build）。按需修复，避免每次全量 chown。
+          RUN_UID=$(id -u)
+          RUN_GID=$(id -g)
+          for DIR in build_dir staging_dir tmp logs bin feeds; do
+            DIR="$SRC/$DIR"
+            [ -d "$DIR" ] || continue
+            if [ -n "$(find "$DIR" -xdev -maxdepth 3 ! -user "$RUN_UID" -print -quit 2>/dev/null)" ]; then
+              echo "修复持久化目录属主: $DIR"
+              sudo chown -R "$RUN_UID:$RUN_GID" "$DIR"
+            fi
+          done
+
           # 共享目录软链（若被 clean 掉则重建）
           ln -sfn "$WRT_ROOT/dl"     "$SRC/dl"
           ln -sfn "$WRT_ROOT/ccache" "$SRC/.ccache"
@@ -181,11 +202,15 @@ jobs:
 
       - name: Check Scripts
         run: |
-          find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
+          find ./ -maxdepth 3 -type f \( -iname "*.txt" -o -iname "*.conf" \) -exec dos2unix {} \;
+          find ./ -maxdepth 3 -type f -iname "*.sh" -exec dos2unix {} \; -exec chmod +x {} \;
 
       - name: Update Feeds
         run: |
           cd ./wrt/
+
+          # 按 BASE.txt 的 CONFIG_FEED_*=n 摘掉不需要的 feed（含残留清理）
+          $GITHUB_WORKSPACE/.github/scripts/prepare-feeds.sh
 
           # feeds/ 被 git clean 排除，上次构建打的补丁和意外产生的本地提交会一直残留；
           # 而 feeds update 内部执行的是 git pull --ff-only，历史一旦偏离就直接中止，
@@ -231,27 +256,14 @@ jobs:
         run: |
           cd ./wrt/
 
-          if [[ "${WRT_CONFIG,,}" == *"test"* ]]; then
-            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt >> .config
-          else
-            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL.txt >> .config
-          fi
-
+          $GITHUB_WORKSPACE/Scripts/Configure.sh "$WRT_PROFILE"
           $GITHUB_WORKSPACE/Scripts/Settings.sh
           $GITHUB_WORKSPACE/Scripts/Kernel.sh
           $GITHUB_WORKSPACE/.github/scripts/prepare-build-host.sh
 
-          make defconfig -j$(nproc)
           if [[ "${WRT_CLEAN:-false}" == "true" ]]; then
             make clean -j$(nproc)
           fi
-
-      - name: Prepare Rust Toolchain
-        if: ${{ !inputs.WRT_TEST }}
-        run: |
-          cd ./wrt/
-
-          $GITHUB_WORKSPACE/.github/scripts/prepare-rust.sh
 
       - name: Download Packages
         if: ${{ !inputs.WRT_TEST }}
@@ -275,8 +287,15 @@ jobs:
           mkdir -p "${GOCACHE:-/mnt/wrt/go/build}" "${GOMODCACHE:-/mnt/wrt/go/mod}"
           mkdir -p "$GITHUB_WORKSPACE/build-reports"
 
-          make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" || \
+          # 内核 oldconfig 用 $(shell,pahole-version.sh) 探测版本；pahole 坏了会让
+          # init/Kconfig 语法错误，toolchain/kernel-headers 直接失败，先自检修复
+          $GITHUB_WORKSPACE/.github/scripts/prepare-pahole.sh
+
+          make -j$(nproc) BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/parallel.tsv" || {
+            # 全量重编时 host 工具（含 pahole）可能到这一步才生成，串行重试前再修一次
+            $GITHUB_WORKSPACE/.github/scripts/prepare-pahole.sh
             make -j1 V=s BUILD_TIME_LOG="$GITHUB_WORKSPACE/build-reports/serial.tsv"
+          }
 
           if [ -x ./staging_dir/host/bin/ccache ]; then
             CCACHE_DIR="${CCACHE_DIR:-/mnt/wrt/ccache}" ./staging_dir/host/bin/ccache -s
@@ -291,11 +310,11 @@ jobs:
           $GITHUB_WORKSPACE/.github/scripts/collect-build-reports.sh
 
       - name: Upload Build Reports
-        if: ${{ !inputs.WRT_TEST && always() }}
+        if: ${{ always() }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: build-reports-${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{github.run_attempt}}
+          name: build-reports-${{env.WRT_CONFIG}}-${{github.run_attempt}}
           path: ./build-reports/
           retention-days: 7
 
@@ -315,7 +334,7 @@ jobs:
         run: |
           cd ./wrt/ && mkdir -p ./upload/
 
-          cp -f ./.config ./upload/Config-"$WRT_CONFIG"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
+          cp -f ./.config ./upload/Config-"$WRT_CONFIG"-"$WRT_DATE".txt
 
           if [[ "$WRT_TEST" != 'true' ]]; then
             echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
@@ -326,7 +345,7 @@ jobs:
             for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
               EXT=$(basename $FILE | cut -d '.' -f 2-)
               NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
-              NEW_FILE="$NAME"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_WIFI"-"$WRT_DATE"."$EXT"
+              NEW_FILE="$WRT_CONFIG"-"$NAME"-"$WRT_DATE"."$EXT"
               mv -f $FILE ./upload/$NEW_FILE
             done
 
@@ -341,7 +360,7 @@ jobs:
         continue-on-error: true
         uses: softprops/action-gh-release@master
         with: &REL_INPUTS
-          tag_name: ${{env.WRT_CONFIG}}-${{env.WRT_DATE}}
+          tag_name: ${{env.WRT_DATE}}-${{env.WRT_CONFIG}}
           files: ./wrt/upload/*.*
           overwrite_files: true
           body: |
@@ -356,6 +375,7 @@ jobs:
             提交：${{env.WRT_HASH}}
 
             配置：${{env.WRT_CONFIG}}
+            插件组合：${{env.WRT_PROFILE}}
             平台：${{env.WRT_TARGET}}
 
             登录地址：${{env.WRT_IP}}

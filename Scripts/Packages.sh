@@ -1,6 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 VIKINGYFY
+#
+# Scripts/Packages.sh —— 按需准备包源
+# 执行目录：wrt/
+#
+# 包源来自 WRT_FEEDS（JSON 数组，来自 Config/builds.json，由 plan 作业展开）。
+# 是否安装由 Config/ENABLE.conf + WRT_PACKAGES 决定，这里只保证"包存在"。
 
 PKG_CACHE="${WRT_PKG_CACHE:-/mnt/wrt/pkgcache}"
 PKG_SRC_DIR=""   # 由 clone_or_update 写入，避免用 $(...) 捕获从而混入诊断输出
@@ -47,11 +53,9 @@ UPDATE_PACKAGE() {
 
 	# 删除本地可能存在的不同名称的软件包
 	for NAME in "${PKG_LIST[@]}"; do
-		# 查找匹配的目录
 		echo "Search directory: $NAME"
 		local FOUND_DIRS=$(find ./feeds -maxdepth 4 -type d -iname "*$NAME*" 2>/dev/null)
 
-		# 删除找到的目录
 		if [ -n "$FOUND_DIRS" ]; then
 			while read -r DIR; do
 				rm -rf "$DIR"
@@ -75,71 +79,70 @@ UPDATE_PACKAGE() {
 	fi
 }
 
-# 调用示例
-# UPDATE_PACKAGE "OpenAppFilter" "destan19/OpenAppFilter" "master" "" "custom_name1 custom_name2"
-# UPDATE_PACKAGE "open-app-filter" "destan19/OpenAppFilter" "master" "" "luci-app-appfilter oaf" 这样会把原有的open-app-filter，luci-app-appfilter，oaf相关组件删除，不会出现coremark错误。
-
-# UPDATE_PACKAGE "包名" "项目地址" "项目分支" "pkg/name，可选，pkg为从大杂烩中单独提取包名插件；name为重命名为包名"
-UPDATE_PACKAGE "footstrap" "VizzleTF/luci-theme-footstrap" "main"
-UPDATE_PACKAGE "vantage" "anothaDev/luci-theme-vantage" "main"
-
-#mihomo 一并删除：大雕源自带 net/mihomo，与这里的 mihomo-alpha 都装 /usr/bin/mihomo，
-#两个都进 rootfs 会直接文件冲突；mihomo-alpha 有 PROVIDES:=mihomo，依赖照样能满足
-UPDATE_PACKAGE "nikki" "nikkinikki-org/OpenWrt-nikki" "main" "" "nikki mihomo"
-UPDATE_PACKAGE "openclash" "vernesong/OpenClash" "dev" "pkg"
-
-UPDATE_PACKAGE "easytier" "EasyTier/luci-app-easytier" "main"
-UPDATE_PACKAGE "lucky" "gdy666/luci-app-lucky" "main"
-UPDATE_PACKAGE "mosdns" "sbwml/luci-app-mosdns" "v5" "" "v2dat"
-UPDATE_PACKAGE "netwizard" "sirpdboy/luci-app-netwizard" "main"
-UPDATE_PACKAGE "timecontrol" "sirpdboy/luci-app-timecontrol" "main"
-UPDATE_PACKAGE "viking" "VIKINGYFY/packages" "main" "" "axonhub gecoosac miniupnpd sing-box luci-app-homeproxy luci-app-timewol luci-app-upnp luci-app-wolplus luci-app-wolultra"
-
-#更新软件包版本
-UPDATE_VERSION() {
-	local PKG_NAME=$1
-	local PKG_MARK=${2:-false}
-	local PKG_FILES=$(find ./package/ ./feeds/packages/ -maxdepth 3 -type f -wholename "*/$PKG_NAME/Makefile")
-
-	if [ -z "$PKG_FILES" ]; then
-		echo "$PKG_NAME not found!"
-		return
-	fi
-
-	echo -e "\n$PKG_NAME version update has started!"
-
-	for PKG_FILE in $PKG_FILES; do
-		local PKG_REPO=$(grep -Po "PKG_SOURCE_URL:=https://.*github.com/\K[^/]+/[^/]+(?=.*)" $PKG_FILE)
-		local PKG_TAG=$(curl -sL "https://api.github.com/repos/$PKG_REPO/releases" | jq -r "map(select(.prerelease == $PKG_MARK)) | first | .tag_name")
-
-		local OLD_VER=$(grep -Po "PKG_VERSION:=\K.*" "$PKG_FILE")
-		local OLD_URL=$(grep -Po "PKG_SOURCE_URL:=\K.*" "$PKG_FILE")
-		local OLD_FILE=$(grep -Po "PKG_SOURCE:=\K.*" "$PKG_FILE")
-		local OLD_HASH=$(grep -Po "PKG_HASH:=\K.*" "$PKG_FILE")
-
-		local PKG_URL=$([[ "$OLD_URL" == *"releases"* ]] && echo "${OLD_URL%/}/$OLD_FILE" || echo "${OLD_URL%/}")
-
-		local NEW_VER=$(echo $PKG_TAG | sed -E 's/[^0-9]+/\./g; s/^\.|\.$//g')
-		local NEW_URL=$(echo $PKG_URL | sed "s/\$(PKG_VERSION)/$NEW_VER/g; s/\$(PKG_NAME)/$PKG_NAME/g")
-		local NEW_HASH=$(curl -sL "$NEW_URL" | sha256sum | cut -d ' ' -f 1)
-
-		echo "old version: $OLD_VER $OLD_HASH"
-		echo "new version: $NEW_VER $NEW_HASH"
-
-		if [[ "$NEW_VER" =~ ^[0-9].* ]] && dpkg --compare-versions "$OLD_VER" lt "$NEW_VER"; then
-			sed -i "s/PKG_VERSION:=.*/PKG_VERSION:=$NEW_VER/g" "$PKG_FILE"
-			sed -i "s/PKG_HASH:=.*/PKG_HASH:=$NEW_HASH/g" "$PKG_FILE"
-			echo "$PKG_FILE version has been updated!"
-		else
-			echo "$PKG_FILE version is already the latest!"
-		fi
+# 官方仓库安装：从官方仓库的持久缓存中精确复制需要的包目录到 package/。
+# 不注册 src-git、不执行 feeds install -a，避免一个代理 feed 影响其它固件的 Kconfig；
+# 也不用整仓复制（package/<repo> 下的二级 Makefile 不会被 OpenWrt 扫描到）。
+setup_official_packages() {
+	local NAME="$1" REPO="$2" BRANCH="$3" PRUNE="$4" COPY="$5"
+	local P
+	for P in $PRUNE; do
+		find ./feeds -maxdepth 4 -type d -iname "*$P*" -prune -exec rm -rf {} + 2>/dev/null || true
+		rm -rf "./package/$P"
 	done
+
+	clone_or_update "$REPO" "$BRANCH"
+	local SRC="$PKG_SRC_DIR"
+	for P in $COPY; do
+		[ -f "$SRC/$P/Makefile" ] || { echo "::error::$NAME 官方仓库缺少包目录 $P"; exit 1; }
+		rm -rf "./package/$P"
+		cp -rf "$SRC/$P" "./package/$P"
+	done
+	echo "Feed $NAME: 已从官方仓库安装 ${COPY// /, }"
 }
 
-#UPDATE_VERSION "软件包名" "测试版，true，可选，默认为否"
-#UPDATE_VERSION "sing-box"
-
-#引入私有扩展脚本
-if [ -f "$GITHUB_WORKSPACE/Scripts/PRIVATE.sh" ]; then
-	source "$GITHUB_WORKSPACE/Scripts/PRIVATE.sh"
+# 正常由 plan 作业注入；本地单独调试时回退到清单按 profile 取值
+if [ -z "${WRT_FEEDS:-}" ]; then
+	BUILDS="${GITHUB_WORKSPACE:-$PWD}/Config/builds.json"
+	[ -f "$BUILDS" ] || { echo "::error::缺少 WRT_FEEDS，且找不到 $BUILDS"; exit 1; }
+	WRT_FEEDS=$(python3 -c '
+import json, sys
+cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+p = cfg["profiles"][sys.argv[2]]
+keys = sorted(set(cfg["commonFeeds"]) | set(p.get("feeds", [])))
+print(json.dumps([cfg["feeds"][k] for k in keys]))
+' "$BUILDS" "${WRT_PROFILE:-}")
 fi
+python3 -c 'import json,sys; sys.exit(0 if isinstance(json.loads(sys.argv[1]),list) else 1)' "$WRT_FEEDS" \
+	|| { echo "::error::WRT_FEEDS 不是 JSON 数组: $WRT_FEEDS"; exit 1; }
+
+# 展开成 | 分隔的记录。| 不是 IFS 空白字符，连续的 || 会保留中间的空字段
+# （用 tab 会被 bash read 合并，导致 mode 字段错位、所有包源被判为未知模式）
+FEEDS_TSV="$(mktemp)"
+python3 -c '
+import json, sys
+for f in json.loads(sys.argv[1]):
+    fields = [
+        f["name"], f["repo"], f["branch"],
+        f.get("special", ""),
+        " ".join(f.get("prune", [])),
+        f.get("mode", "package"),
+        " ".join(f.get("copy", [])),
+    ]
+    if any("|" in x for x in fields):
+        sys.exit("::error::包源字段含分隔符 |: %r" % (fields,))
+    print("|".join(fields))
+' "$WRT_FEEDS" > "$FEEDS_TSV" || { echo "::error::展开 WRT_FEEDS 失败"; exit 1; }
+[ -s "$FEEDS_TSV" ] || { echo "::error::WRT_FEEDS 展开后为空"; exit 1; }
+
+while IFS='|' read -r F_NAME F_REPO F_BRANCH F_SPECIAL F_PRUNE F_MODE F_COPY; do
+	# Windows 本地调试时 Python stdout 会输出 CRLF，去掉行尾 \r 避免模式匹配失败
+	F_MODE="${F_MODE%$'\r'}"
+	F_COPY="${F_COPY%$'\r'}"
+	[ -n "$F_NAME" ] || continue
+	case "$F_MODE" in
+		package)            UPDATE_PACKAGE "$F_NAME" "$F_REPO" "$F_BRANCH" "$F_SPECIAL" "$F_PRUNE" ;;
+		official-packages)  setup_official_packages "$F_NAME" "$F_REPO" "$F_BRANCH" "$F_PRUNE" "$F_COPY" ;;
+		*)                  echo "::error::未知包源模式 $F_MODE（$F_NAME）"; exit 1 ;;
+	esac
+done < "$FEEDS_TSV"
+rm -f "$FEEDS_TSV"
