@@ -135,6 +135,11 @@ Config——自定义配置
 
 两套源码（含大雕 LEDE 自带的插件）因此受同一份白名单控制，不再需要手写 `=n` 清单。
 
+白名单在首遍 `make defconfig` 后会自动适配源码差异：某包在当前源码只有架构变体时
+（如 LEDE 的 `autocore-arm` / `autocore-x86`，immortalwrt 则是单个 `autocore`），
+按 `CONFIG_TARGET_ARCH_PACKAGES` 选中对应变体并补成 `=y`；源码完全不提供的条目只写进
+`packages-unavailable-*` 报告，不刷 warning。真正需要关注的只剩"符号存在但被依赖关闭"的项。
+
 VIKINGYFY 源码的 `fullconenat-sonic` 与 `kmod-nft-fullcone` 互斥，且两套源码提供的
 fullcone 实现不同：VIKINGYFY 用 `fullconenat-sonic`（含 LuCI 设置页），LEDE 用
 `kmod-nft-fullcone`（来自其 `fullconenat-nft`）。因此这两个包写在 `sources.<上游>.packages`，

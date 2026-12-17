@@ -86,15 +86,63 @@ fi
 # 第 1 遍 defconfig：让上游展开完整符号表（含插件依赖、LEDE 自带包的默认项）
 make defconfig -j"$(nproc)"
 
-# 白名单 = 全局必装 + 本固件插件差异 + 私有覆盖里显式 =y 的包
-ALLOW="$(mktemp)"
+# 白名单原始条目 = 全局必装 + 本固件插件差异 + 私有覆盖里显式 =y 的包
+RAW_ALLOW="$(mktemp)"
 {
 	emit_y "$CFG_DIR/ENABLE.conf" | sed 's/^CONFIG_PACKAGE_//; s/=y$//'
 	emit_packages | sed 's/^CONFIG_PACKAGE_//; s/=y$//'
 	if [ -f "$PRIVATE" ]; then
 		grep -oP '^CONFIG_PACKAGE_\K[^=]+(?==y)' "$PRIVATE" || true
 	fi
-} | sort -u > "$ALLOW"
+} | sort -u > "$RAW_ALLOW"
+
+# 自动适配源码差异：首遍 defconfig 已展开完整符号表（未选中的符号是
+# "# CONFIG_PACKAGE_x is not set"）。白名单条目没有同名符号时，按当前架构
+# 解析变体（LEDE 的 autocore -> autocore-arm，immortalwrt 则保持 autocore）。
+# 当前源码完全不提供的条目移出白名单，只写报告，不再每次刷同样的告警。
+SYMBOLS="$(mktemp)"
+{
+	grep -oP '^CONFIG_PACKAGE_\K[^=]+' .config || true
+	grep -oP '^# CONFIG_PACKAGE_\K[^ ]+(?= is not set)' .config || true
+} | sort -u > "$SYMBOLS"
+
+ARCH_PACKAGES="$(grep -oP '^CONFIG_TARGET_ARCH_PACKAGES="\K[^"]+' .config || true)"
+case "$ARCH_PACKAGES" in
+	aarch64*|arm*)    WANT_VARIANT="arm" ;;
+	x86*|i386*|i686*) WANT_VARIANT="x86" ;;
+	mips*)            WANT_VARIANT="mips" ;;
+	loongarch64*)     WANT_VARIANT="loongarch64" ;;
+	*)                WANT_VARIANT="" ;;
+esac
+
+ALLOW="$(mktemp)"
+UNAVAILABLE="$(mktemp)"
+while IFS= read -r PKG; do
+	[ -n "$PKG" ] || continue
+	if grep -Fxq "$PKG" "$SYMBOLS"; then
+		echo "$PKG" >> "$ALLOW"
+		continue
+	fi
+	VARIANTS="$(grep -E "^${PKG}-[A-Za-z0-9_]+$" "$SYMBOLS" || true)"
+	if [ -n "$VARIANTS" ]; then
+		RES=""
+		if [ -n "$WANT_VARIANT" ] && grep -Fxq "${PKG}-${WANT_VARIANT}" <<<"$VARIANTS"; then
+			RES="${PKG}-${WANT_VARIANT}"
+		elif [ "$(wc -l <<<"$VARIANTS")" -eq 1 ]; then
+			RES="$VARIANTS"
+		fi
+		if [ -n "$RES" ]; then
+			sed -i -E "/^(# )?CONFIG_PACKAGE_${RES}(=| is not set|$)/d" .config
+			printf 'CONFIG_PACKAGE_%s=y\n' "$RES" >> .config
+			echo "白名单别名解析: $PKG -> $RES"
+			echo "$RES" >> "$ALLOW"
+			continue
+		fi
+	fi
+	echo "$PKG" >> "$UNAVAILABLE"
+done < "$RAW_ALLOW"
+sort -u -o "$ALLOW" "$ALLOW"
+sort -u -o "$UNAVAILABLE" "$UNAVAILABLE"
 
 # 插件候选集 = 所有 profile 的包清单并集（用于压制"其它固件的插件"）
 APP_PKGS="$(mktemp)"
@@ -120,7 +168,7 @@ awk -v allow="$ALLOW" -v apps="$APP_PKGS" '
 # 第 2 遍 defconfig：依赖重算，被 select 拉回的依赖包自动恢复
 make defconfig -j"$(nproc)"
 
-# 白名单校验：两套源码包集合不同，缺失项记录并告警，不直接中止构建
+# 白名单校验：这一步只剩下"符号存在但被依赖关闭"的项，属于真正需要人工关注的缺失
 MISSING=""
 while IFS= read -r PKG; do
 	if grep -Fxq "CONFIG_PACKAGE_${PKG}=y" .config || grep -Fxq "CONFIG_PACKAGE_${PKG}=m" .config; then
@@ -130,8 +178,14 @@ while IFS= read -r PKG; do
 done < "$ALLOW"
 mkdir -p "$REPORT_DIR"
 if [ -n "$MISSING" ]; then
-	echo "::warning::白名单包未进入最终 .config（源码未提供或被依赖关闭）:$MISSING"
+	echo "::warning::白名单包被依赖关闭（符号存在但未选中）:$MISSING"
 	printf '%s\n' $MISSING | sort > "$REPORT_DIR/packages-missing-$SOURCE_TAG-$PROFILE.txt"
+fi
+
+# 当前源码压根不提供的条目只写报告，不刷 warning；需要时对照报告决定要不要加进源码
+if [ -s "$UNAVAILABLE" ]; then
+	sort -u "$UNAVAILABLE" > "$REPORT_DIR/packages-unavailable-$SOURCE_TAG-$PROFILE.txt"
+	echo "白名单中 $(wc -l < "$UNAVAILABLE") 个包在当前源码不存在，已跳过（报告: $REPORT_DIR/packages-unavailable-$SOURCE_TAG-$PROFILE.txt）"
 fi
 
 # 审计：导出最终进固件的包，报告白名单外的应用层插件（LEDE 漏网项会在这里显形）
@@ -144,4 +198,4 @@ if [ -n "$UNEXPECTED" ]; then
 	echo "::warning::其它插件组合的包混入: $(echo $UNEXPECTED | tr '\n' ' ')"
 fi
 echo "Configured $(wc -l < "$REPORT") packages (report: $REPORT)"
-rm -f "$ALLOW" "$APP_PKGS"
+rm -f "$RAW_ALLOW" "$SYMBOLS" "$UNAVAILABLE" "$ALLOW" "$APP_PKGS"
