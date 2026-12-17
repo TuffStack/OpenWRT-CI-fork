@@ -171,6 +171,20 @@ jobs:
             -e feeds -e staging_dir -e build_dir -e tmp -e logs -e bin \
             -e dl -e .ccache -e key-build -e key-build.pub -e key-build.ucert
 
+          # build_dir 跨构建保留；一旦被 sudo / 其它用户写过，里面会留下非 runner
+          # 属主的目录，make 在里面 touch .prepared..._check 会直接 Permission denied
+          #（典型症状：tools/firmware-utils failed to build）。按需修复，避免每次全量 chown。
+          RUN_UID=$(id -u)
+          RUN_GID=$(id -g)
+          for DIR in build_dir staging_dir tmp logs bin feeds; do
+            DIR="$SRC/$DIR"
+            [ -d "$DIR" ] || continue
+            if [ -n "$(find "$DIR" -xdev -maxdepth 3 ! -user "$RUN_UID" -print -quit 2>/dev/null)" ]; then
+              echo "修复持久化目录属主: $DIR"
+              sudo chown -R "$RUN_UID:$RUN_GID" "$DIR"
+            fi
+          done
+
           # 共享目录软链（若被 clean 掉则重建）
           ln -sfn "$WRT_ROOT/dl"     "$SRC/dl"
           ln -sfn "$WRT_ROOT/ccache" "$SRC/.ccache"
