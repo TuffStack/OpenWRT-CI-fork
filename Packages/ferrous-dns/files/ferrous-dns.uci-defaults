@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# ferrous-dns 安装/首次开机一次性设置：
+#   1) dnsmasq 的 DNS 监听从 53 移到 5353（DHCP 与本机解析不受影响），
+#      53 让给 ferrous-dns；LAN 客户端 DHCP 下发的 DNS 仍是路由器地址。
+#   2) 使能 ferrous-dns 服务（uci 里 enabled 默认已是 1）。
+# 需要回退：/etc/init.d/ferrous-dns stop && /etc/init.d/ferrous-dns restore-dnsmasq
+
+if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
+	uci set dhcp.@dnsmasq[0].port='5353'
+	uci commit dhcp
+	# 运行中安装（opkg）时立即生效；首次开机由 procd 正常拉起，无需重启
+	[ -n "${IPKG_INSTROOT:-}" ] || /etc/init.d/dnsmasq restart
+fi
+
+/etc/init.d/ferrous-dns enable
+
+exit 0

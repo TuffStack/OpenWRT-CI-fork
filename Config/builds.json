@@ -12,6 +12,7 @@
     }
   },
   "feeds": {
+    "ferrous-dns": { "name": "ferrous-dns", "repo": "", "branch": "", "mode": "local-package" },
     "vantage": { "name": "vantage", "repo": "anothaDev/luci-theme-vantage", "branch": "main" },
     "lucky": { "name": "lucky", "repo": "gdy666/luci-app-lucky", "branch": "main" },
     "partexp": { "name": "partexp", "repo": "sirpdboy/luci-app-partexp", "branch": "main" },
@@ -30,7 +31,7 @@
       "prune": ["axonhub", "gecoosac", "miniupnpd", "sing-box", "luci-app-homeproxy", "luci-app-timewol", "luci-app-upnp", "luci-app-wolplus", "luci-app-wolultra"]
     }
   },
-  "commonFeeds": ["vantage", "lucky", "partexp", "viking"],
+  "commonFeeds": ["ferrous-dns", "lucky", "partexp", "vantage", "viking"],
   "profiles": {
     "homeproxy": {
       "packages": ["luci-app-homeproxy"],
