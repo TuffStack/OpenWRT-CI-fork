@@ -44,10 +44,12 @@ uci commit ferrous-dns
 /etc/init.d/ferrous-dns restart
 ```
 
+- `backend` 是双向的：改回 `sqlite` 并重启，init 会把 toml 恢复成 SQLite。
 - `backend=postgres` 时 init 启动前把 `pg_url` 写进 toml 的 `backend`/`url` 两行
-  （幂等）；密码经 `FERROUS_POSTGRES_DATABASE_PASSWORD` 环境变量传入，
+  （幂等，支持带 `?sslmode=require` 这类查询参数）；密码经
+  `FERROUS_POSTGRES_DATABASE_PASSWORD` 环境变量传入，
   **不落任何配置文件**（上游设计：管理台、`GET /config`、备份里都看不到它）。
-- `pg_url` 不能包含 `|` 字符。
+- `pg_url` 不能包含 `|`、`"`、`\` 字符。
 - 数据库用户只需对该库有 owner 权限；建表/迁移由服务在每次启动时完成。
 - 注意上游限制：一个库只能被一个 ferrous-dns 实例使用。
 
@@ -55,11 +57,15 @@ uci commit ferrous-dns
 
 ```sh
 /etc/init.d/ferrous-dns start|stop|restart
-/etc/init.d/ferrous-dns restore-dnsmasq   # 停用后把 dnsmasq 的 DNS 移回 53
+/etc/init.d/ferrous-dns restore_dnsmasq   # 停用后把 dnsmasq 的 DNS 移回 53
 ```
 
 ## 版本升级
 
-改 `Packages/ferrous-dns/Makefile` 的 `PKG_VERSION` 即可；升级保留
-`/etc/config/ferrous-dns` 与 `/etc/ferrous-dns/ferrous-dns.toml`（conffiles）。
-上游版本发布页：https://github.com/ferrous-networking/ferrous-dns/releases
+- 固件 sysupgrade（保留配置）时，`/etc/ferrous-dns/` 整目录（SQLite 库、
+  WAL、黑名单缓存 `lists/`、toml）都在 `/etc/sysupgrade.keep` 保留清单里，
+  设置不会丢；服务会在启动时回放未合并的 WAL。
+- 单包升级（opkg upgrade）：`/etc/config/ferrous-dns` 与
+  `/etc/ferrous-dns/ferrous-dns.toml` 是 conffiles，自动保留。
+- 改 `Packages/ferrous-dns/Makefile` 的 `PKG_VERSION` 即可升级。
+  上游版本发布页：https://github.com/ferrous-networking/ferrous-dns/releases

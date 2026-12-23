@@ -4,8 +4,8 @@
 START=99
 STOP=10
 USE_PROCD=1
-EXTRA_COMMANDS="restore-dnsmasq"
-EXTRA_HELP="	restore-dnsmasq	把 dnsmasq 的 DNS 端口恢复回 53（停用 ferrous-dns 后使用）"
+EXTRA_COMMANDS="restore_dnsmasq"
+EXTRA_HELP="	restore_dnsmasq	把 dnsmasq 的 DNS 端口恢复回 53（停用 ferrous-dns 后使用）"
 
 PROG=/usr/bin/ferrous-dns
 CFG_DIR=/etc/ferrous-dns
@@ -26,29 +26,45 @@ prepare_config() {
 	return 0
 }
 
-# backend=postgres 时把 uci 里的 url 改写进 toml（幂等）；sqlite 不动 toml
+# 按 uci 的 backend 双向改写 toml（幂等）：postgres 写入 backend+url，sqlite 恢复默认
 apply_backend() {
-	local backend pg_url
+	local backend pg_url pg_esc
 	config_get backend "$1" backend "sqlite"
-	[ "$backend" = "postgres" ] || return 0
-	config_get pg_url "$1" pg_url
-	[ -n "$pg_url" ] || {
-		logger -t ferrous-dns -p daemon.err "backend=postgres 但 ferrous-dns.main.pg_url 未配置"
-		return 1
-	}
-	case "$pg_url" in
-		postgres://*) ;;
-		*) logger -t ferrous-dns -p daemon.err "pg_url 必须以 postgres:// 开头"; return 1 ;;
+
+	case "$backend" in
+		sqlite)
+			sed -i \
+				-e 's|^backend = .*|backend = "sqlite"|' \
+				-e 's|^url = .*|# url = "postgres://ferrous@127.0.0.1:5432/ferrous"|' \
+				"$TOML" || return 1
+			;;
+		postgres)
+			config_get pg_url "$1" pg_url
+			[ -n "$pg_url" ] || {
+				logger -t ferrous-dns -p daemon.err "backend=postgres 但 ferrous-dns.main.pg_url 未配置"
+				return 1
+			}
+			case "$pg_url" in
+				postgres://*) ;;
+				*) logger -t ferrous-dns -p daemon.err "pg_url 必须以 postgres:// 开头"; return 1 ;;
+			esac
+			case "$pg_url" in
+				*'|'*|*'"'*|*'\'*) logger -t ferrous-dns -p daemon.err "pg_url 不能包含 | \" \\ 字符"; return 1 ;;
+			esac
+			# sed 替换文本里的 & 会被展开成整个匹配行，先转义成 \&（toml 里仍是字面 &）
+			pg_esc="$(printf '%s\n' "$pg_url" | sed 's/&/\\\&/g')"
+			sed -i \
+				-e 's|^backend = .*|backend = "postgres"|' \
+				-e "s|^# url = .*|url = \"$pg_esc\"|" \
+				-e "s|^url = .*|url = \"$pg_esc\"|" \
+				"$TOML" || return 1
+			;;
+		*)
+			logger -t ferrous-dns -p daemon.err "未知 backend: $backend（sqlite / postgres）"
+			return 1
+			;;
 	esac
-	case "$pg_url" in
-		*'|'*) logger -t ferrous-dns -p daemon.err "pg_url 不能包含 | 字符"; return 1 ;;
-	esac
-	sed -i \
-		-e 's|^backend = .*|backend = "postgres"|' \
-		-e "s|^# url = .*|url = \"$pg_url\"|" \
-		-e "s|^url = .*|url = \"$pg_url\"|" \
-		"$TOML" || return 1
-	logger -t ferrous-dns "已按 uci 配置切换到 PostgreSQL 后端"
+	return 0
 }
 
 start_instance() {

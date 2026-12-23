@@ -69,4 +69,15 @@ define Package/ferrous-dns/install
 	$(INSTALL_DATA) ./files/ferrous-dns.toml $(1)/usr/share/ferrous-dns/ferrous-dns.default.toml
 endef
 
+# 数据库目录进 sysupgrade 保留清单：订阅/分组/账号等持久状态都在
+# /etc/ferrous-dns/ferrous-dns.db（含 WAL），升级保留配置时必须一并带走。
+# 用 postinst 追加而不是在 install 里写死，避免覆盖其它包维护的同一文件。
+define Package/ferrous-dns/postinst
+#!/bin/sh
+KEEP=$${IPKG_INSTROOT:-}/etc/sysupgrade.keep
+[ -f "$$KEEP" ] || touch "$$KEEP"
+grep -qxF '/etc/ferrous-dns/' "$$KEEP" || echo '/etc/ferrous-dns/' >> "$$KEEP"
+exit 0
+endef
+
 $(eval $(call BuildPackage,ferrous-dns))
