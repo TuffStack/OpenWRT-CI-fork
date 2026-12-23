@@ -70,8 +70,9 @@ level = "info"
 [database]
 # 默认 SQLite；切换外部 PostgreSQL：把 backend 改成 "postgres" 并填 url
 # （uci: ferrous-dns.main.backend / ferrous-dns.main.pg_url 会在启动时改写这两行，
-#  密码走 ferrous-dns.main.pg_password -> FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量，
-#  不落任何配置文件）。PostgreSQL 15+。
+#  密码放 root-only 文件 /etc/ferrous-dns/pg-password，经
+#  FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量传入，不写进任何配置文件）。
+#  PostgreSQL 15+。
 backend = "sqlite"
 # url = "postgres://ferrous@127.0.0.1:5432/ferrous"
 path = "/etc/ferrous-dns/ferrous-dns.db"   # 黑名单缓存目录 lists/ 也在它旁边

@@ -34,21 +34,26 @@
 
 ## 外部数据库（PostgreSQL 15+）
 
-默认 SQLite。切外部 PostgreSQL 两步：
+默认 SQLite。切外部 PostgreSQL：
 
 ```sh
 uci set ferrous-dns.main.backend='postgres'
 uci set ferrous-dns.main.pg_url='postgres://ferrous@192.168.1.100:5432/ferrous'
-uci set ferrous-dns.main.pg_password='你的密码'
 uci commit ferrous-dns
+
+# 密码放 root-only 文件（一行、0600；不进 uci/toml，管理台与 GET /config 看不到）
+umask 077
+echo '你的密码' > /etc/ferrous-dns/pg-password
 /etc/init.d/ferrous-dns restart
 ```
 
-- `backend` 是双向的：改回 `sqlite` 并重启，init 会把 toml 恢复成 SQLite。
-- `backend=postgres` 时 init 启动前把 `pg_url` 写进 toml 的 `backend`/`url` 两行
-  （幂等，支持带 `?sslmode=require` 这类查询参数）；密码经
-  `FERROUS_POSTGRES_DATABASE_PASSWORD` 环境变量传入，
-  **不落任何配置文件**（上游设计：管理台、`GET /config`、备份里都看不到它）。
+- init 启动前把 `pg_url` 写进 toml 的 `backend`/`url` 两行（幂等，支持
+  `?sslmode=require` 这类查询参数）；换回 `backend='sqlite'` 并重启，init
+  会自动把 toml 恢复成 SQLite。
+- 密码经 `FERROUS_POSTGRES_DATABASE_PASSWORD` 环境变量传入（上游设计，
+  管理台、`GET /config`、导出的 toml 里都拿不到它）。诚实提示：密码文件在
+  `/etc/ferrous-dns/` 保留目录内，`sysupgrade -b` 备份会包含——密码要在
+  重启/升级后仍然可用，就必须明文落在路由器 flash 上，这是所有方式的共同限制。
 - `pg_url` 不能包含 `|`、`"`、`\` 字符。
 - 数据库用户只需对该库有 owner 权限；建表/迁移由服务在每次启动时完成。
 - 注意上游限制：一个库只能被一个 ferrous-dns 实例使用。
