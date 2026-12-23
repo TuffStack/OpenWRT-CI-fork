@@ -6,6 +6,8 @@
 # 执行目录：wrt/
 #
 # 包源来自 WRT_FEEDS（JSON 数组，来自 Config/builds.json，由 plan 作业展开）。
+# 模式 package=从 git 仓库整包复制，official-packages=从官方仓库精确选包，
+# local-package=从 CI 仓库 Packages/<name> 复制自制包。
 # 是否安装由 Config/ENABLE.conf + WRT_PACKAGES 决定，这里只保证"包存在"。
 
 PKG_CACHE="${WRT_PKG_CACHE:-/mnt/wrt/pkgcache}"
@@ -100,6 +102,18 @@ setup_official_packages() {
 	echo "Feed $NAME: 已从官方仓库安装 ${COPY// /, }"
 }
 
+# 本仓库自带包安装：从 CI 仓库的 Packages/<NAME> 整目录复制进 package/。
+# 用于没有上游 git 仓库可挂的自制包（如 ferrous-dns 预编译二进制包）。
+install_local_package() {
+	local NAME="$1"
+	local ROOT="${WRT_LOCAL_PKG_ROOT:-${GITHUB_WORKSPACE:-..}}/Packages"
+	local SRC="$ROOT/$NAME"
+	[ -f "$SRC/Makefile" ] || { echo "::error::$NAME 本地包缺少 Makefile: $SRC"; exit 1; }
+	rm -rf "./package/$NAME"
+	cp -rf "$SRC" "./package/$NAME"
+	echo "Local package $NAME: 已从 CI 仓库复制进 package/"
+}
+
 # 正常由 plan 作业注入；本地单独调试时回退到清单按 profile 取值
 if [ -z "${WRT_FEEDS:-}" ]; then
 	BUILDS="${GITHUB_WORKSPACE:-$PWD}/Config/builds.json"
@@ -142,6 +156,7 @@ while IFS='|' read -r F_NAME F_REPO F_BRANCH F_SPECIAL F_PRUNE F_MODE F_COPY; do
 	case "$F_MODE" in
 		package)            UPDATE_PACKAGE "$F_NAME" "$F_REPO" "$F_BRANCH" "$F_SPECIAL" "$F_PRUNE" ;;
 		official-packages)  setup_official_packages "$F_NAME" "$F_REPO" "$F_BRANCH" "$F_PRUNE" "$F_COPY" ;;
+		local-package)      install_local_package "$F_NAME" ;;
 		*)                  echo "::error::未知包源模式 $F_MODE（$F_NAME）"; exit 1 ;;
 	esac
 done < "$FEEDS_TSV"

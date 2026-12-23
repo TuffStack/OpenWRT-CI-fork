@@ -1,0 +1,87 @@
+# Ferrous DNS —— OpenWrt 预装默认配置（TuffStack）
+#
+# 说明：
+# - 本文件是"种子配置"：首次启动由 init 脚本复制到 /etc/ferrous-dns/ferrous-dns.toml，
+#   之后 Web 管理台的修改都会写回那份文件，本文件不再被读取。
+# - 只列出需要偏离程序默认值的键；未列出的键全部保持程序内置默认。
+# - 针对 OpenWrt NAND flash 的取舍：
+#     * log_queries = false —— 查询日志是最主要的写放大来源，默认关闭，
+#       需要统计时在 Web 管理台打开（或把数据库指到 USB 盘再开）；
+#     * client_tracking_interval = 600 —— 客户端 last-seen 写库间隔放大到 10 分钟；
+#     * WAL 检查点放宽到 300s，页缓存/映射按 1GB 内存档位取值（8192/32）。
+
+[server]
+dns_port = 53
+web_port = 8080
+bind_address = "auto"                   # 双栈监听；无 IPv6 内核时自动回退 0.0.0.0
+pihole_compat = true                    # 兼容 Pi-hole v6 API，第三方面板可直连
+
+[dns]
+query_timeout = 3
+default_strategy = "Parallel"
+dnssec_mode = "Permissive"
+block_private_ptr = true
+block_non_fqdn = true
+mozilla_canary = true
+malware_detection_enabled = true
+rebinding_protection_enabled = true
+mdns_enabled = false                    # 5353 已让给 dnsmasq，避免端口纠缠
+local_domain = "lan"
+# dnsmasq 被 uci-defaults 移到 5353：本机 hosts / DHCP 租约主机名从这里补
+local_dns_server = "127.0.0.1:5353"
+
+[dns.rate_limit]
+enabled = true
+queries_per_second = 1000
+burst_size = 500
+ipv4_prefix_len = 24
+ipv6_prefix_len = 48
+nxdomain_per_second = 50
+slip_ratio = 2
+tcp_max_connections_per_ip = 30
+
+[[dns.pools]]
+name = "pool1"
+strategy = "Parallel"
+priority = 1
+servers = ["https://dns.quad9.net/dns-query", "https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query"]
+
+[[dns.pools]]
+name = "pool2"
+strategy = "Failover"
+priority = 2
+servers = ["https://doh.cleanbrowsing.org/doh/security-filter/"]
+
+[auth]
+enabled = true
+
+[auth.admin]
+username = "admin"
+password_hash = ""                      # 留空 = 首次打开 Web UI 走初始化向导
+
+[blocking]
+enabled = true
+block_mode = "null_ip"
+block_ttl = 60
+
+[logging]
+level = "info"
+
+[database]
+# 默认 SQLite；切换外部 PostgreSQL：把 backend 改成 "postgres" 并填 url
+# （uci: ferrous-dns.main.backend / ferrous-dns.main.pg_url 会在启动时改写这两行，
+#  密码放 root-only 文件 /etc/ferrous-dns/pg-password，经
+#  FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量传入，不写进任何配置文件）。
+#  PostgreSQL 15+。
+backend = "sqlite"
+# url = "postgres://ferrous@127.0.0.1:5432/ferrous"
+path = "/etc/ferrous-dns/ferrous-dns.db"   # 黑名单缓存目录 lists/ 也在它旁边
+log_queries = false                       # flash 优化：默认不记查询日志
+queries_log_stored = 7                    # 如在管理台开启记录，保留 7 天
+client_tracking_interval = 600            # flash 优化：客户端在线状态 10 分钟一写
+
+# SQLite 调优：路由器档位（1GB 内存、NAND 介质）
+wal_autocheckpoint = 0
+wal_checkpoint_interval_secs = 300
+sqlite_cache_size_kb = 8192
+sqlite_mmap_size_mb = 32
