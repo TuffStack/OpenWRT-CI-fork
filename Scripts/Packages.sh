@@ -162,8 +162,10 @@ while IFS='|' read -r F_NAME F_REPO F_BRANCH F_SPECIAL F_PRUNE F_MODE F_COPY; do
 done < "$FEEDS_TSV"
 rm -f "$FEEDS_TSV"
 
-# 上游同步：导入的包可能仍引用已退役的 feed 内 Rust 辅助文件，
-# 统一改写为 OpenWrt 核心 include/ 路径（上游 dc24b6d 引入）。
+# 上游同步：导入的包与 package/feeds 背后的真实 feed 目录仍可能引用
+# 已退役的 feed 内 Rust 辅助文件，统一改写为 OpenWrt 核心 include/ 路径
+# （上游 dc24b6d 引入、8afd60b 扩展：动态 Rust 补 RUST_PKG_DEPENDS、
+# 未 vendor 的 Cargo.lock 补 CARGO_PKG_ARGS:=--locked、扫描 ./feeds）。
 # 仅在源码本身提供核心 Rust 工具链时迁移（如 immortalwrt owrt）；
 # 仍是 feed 布局的源码（如 coolsnowwolf/lede，无 include/rust-package.mk、
 # 无 tools/rust，feed 侧 coolsnowwolf/packages 保留 rust-*.mk）保留原声明，
@@ -175,14 +177,22 @@ MIGRATE_RUST_PACKAGE_HELPERS() {
 	}
 	local makefile
 	while IFS= read -r -d '' makefile; do
-		if grep -Fq 'feeds/packages/lang/rust/' "$makefile" || grep -Fxq 'PKG_BUILD_DEPENDS:=rust/host' "$makefile"; then
-			sed -i \
-				-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|\$(TOPDIR)/include/rust-package.mk|g" \
-				-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-host-build.mk|\$(TOPDIR)/include/rust-host-build.mk|g" \
-				-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-values.mk|\$(TOPDIR)/include/rust-values.mk|g" \
-				-e '/^PKG_BUILD_DEPENDS:=rust\/host$/d' \
-				"$makefile"
+		if grep -Fq 'feeds/packages/lang/rust/rust-package.mk' "$makefile"; then
+			# Dynamic Rust binaries also need the target libstd package.
+			sed -i "s/\$(RUST_ARCH_DEPENDS)/\$(RUST_PKG_DEPENDS)/g" "$makefile"
+			# In-tree sources with a lockfile but no vendor tree need registry access.
+			if [[ -f ${makefile%/*}/src/Cargo.lock && ! -d ${makefile%/*}/src/vendor ]] && ! grep -q '^CARGO_PKG_ARGS' "$makefile"; then
+				sed -i '/^include .*rust-package\.mk$/a CARGO_PKG_ARGS:=--locked' "$makefile"
+			fi
 		fi
-	done < <(find ./package -type f -name Makefile -print0)
+		sed -i \
+			-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-package.mk|\$(TOPDIR)/include/rust-package.mk|g" \
+			-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-host-build.mk|\$(TOPDIR)/include/rust-host-build.mk|g" \
+			-e "s|\$(TOPDIR)/feeds/packages/lang/rust/rust-values.mk|\$(TOPDIR)/include/rust-values.mk|g" \
+			-e '/^PKG_BUILD_DEPENDS:=rust\/host$/d' \
+			-e 's|^PKG_BUILD_DEPENDS:=rust/host[[:blank:]]\+|PKG_BUILD_DEPENDS:=|' \
+			"$makefile"
+	done < <(find ./package ./feeds -type f -name Makefile -exec grep -lZF \
+		-e 'feeds/packages/lang/rust/' -e 'PKG_BUILD_DEPENDS:=rust/host' {} +)
 }
 MIGRATE_RUST_PACKAGE_HELPERS
