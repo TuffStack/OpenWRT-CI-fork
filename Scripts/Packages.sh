@@ -164,7 +164,15 @@ rm -f "$FEEDS_TSV"
 
 # 上游同步：导入的包可能仍引用已退役的 feed 内 Rust 辅助文件，
 # 统一改写为 OpenWrt 核心 include/ 路径（上游 dc24b6d 引入）。
+# 仅在源码本身提供核心 Rust 工具链时迁移（如 immortalwrt owrt）；
+# 仍是 feed 布局的源码（如 coolsnowwolf/lede，无 include/rust-package.mk、
+# 无 tools/rust，feed 侧 coolsnowwolf/packages 保留 rust-*.mk）保留原声明，
+# 否则改写后的 include 会指向不存在的文件，首个 defconfig 即失败。
 MIGRATE_RUST_PACKAGE_HELPERS() {
+	[ -f ./include/rust-package.mk ] || {
+		echo "Rust helpers: 源码无核心 Rust 工具链，保留 feed 内声明，跳过迁移"
+		return 0
+	}
 	local makefile
 	while IFS= read -r -d '' makefile; do
 		if grep -Fq 'feeds/packages/lang/rust/' "$makefile" || grep -Fxq 'PKG_BUILD_DEPENDS:=rust/host' "$makefile"; then
