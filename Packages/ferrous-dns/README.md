@@ -20,9 +20,17 @@
 
 ## 静态本机解析与 nip.io
 
-内置 `[[dns.local_records]]` 静态记录：`192-168-1-184.nip.io → 192.168.1.184`。
-静态记录不走任何上游 DNS，断网也生效（等同本机 hosts）。加新条目照抄种子
-配置里的一段改四个值即可，或在 Web 管理台添加。
+`192-168-1-184.nip.io → 192.168.1.184` 有**三层保障**，逐层降低依赖：
+
+1. **系统级 hosts 映射（零 DNS 依赖）**：uci-defaults 向 `/etc/hosts` 写入
+   `192.168.1.184 192-168-1-184.nip.io`。系统解析器 files 优先于 DNS，所以
+   ferrous-dns 连接外部 PostgreSQL（主机名走系统解析）、路由器本机任何程序、
+   以及 dnsmasq(5353) 的本机解析，都在完全无 DNS 的环境下命中该映射。
+2. **ferrous 静态记录**：种子 toml 内置 `[[dns.local_records]]` 同名条目。
+   LAN 客户端查询直接由 ferrous 静态应答，不走任何上游 DNS，断网也生效。
+   加新条目照抄种子配置里的一段改四个值即可，或在 Web 管理台添加。
+3. **上游解析兜底**：rebinding 防护默认关闭后，其余 nip.io / sslip.io 名字
+   （如 `nas.nip.io`）由上游 DoH 池正常解析。
 
 配套取舍：`rebinding_protection_enabled` 默认 **关闭**。rebinding 防护会拦截
 "公网域名解析到私网 IP"的回答，nip.io / sslip.io 这类域名即 IP 的通配服务
@@ -45,21 +53,24 @@
 **如果开启查询日志**：建议先把数据目录挪到 USB/extroot（改 toml 的
 `[database] path`，黑名单缓存 `lists/` 目录也在它旁边），否则持续写 NAND。
 
-## 外部数据库（PostgreSQL 15+）
+## 外部数据库（PostgreSQL 15+，默认已启用）
 
-默认 SQLite。切外部 PostgreSQL：
+固件默认 `backend='postgres'`，连接信息（URL 与密码）由 GitHub Actions 仓库
+secrets 在**编译时注入**，仓库本身保持脱敏：
 
-```sh
-uci set ferrous-dns.main.backend='postgres'
-uci set ferrous-dns.main.pg_url='postgres://ferrous@192.168.1.100:5432/ferrous'
-uci commit ferrous-dns
+| Secret | 内容（示例占位） |
+| --- | --- |
+| `FERROUS_PG_URL` | `postgres://用户名@主机:端口/库名` |
+| `FERROUS_PG_PASSWORD` | 数据库密码 |
 
-# 密码放 root-only 文件（一行、0600；不进 uci/toml，管理台与 GET /config 看不到）
-umask 077
-echo '你的密码' > /etc/ferrous-dns/pg-password
-/etc/init.d/ferrous-dns restart
-```
+注入位置：URL 写进 uci 预置值；密码生成首启 uci-defaults 脚本，开机时落到
+`/etc/ferrous-dns/pg-password`（0600）。两者都只存在于编译产物（ipk/固件）里。
 
+配置好 secrets 后开箱即连，无需手动操作。缺失时的兜底：
+
+- `FERROUS_PG_URL` 未注入或密码文件缺失/为空 → init 告警并**回退 SQLite 启动**，
+  DNS 不会中断；补齐后 restart 即切换。
+- 换连接信息：改仓库 secrets 重新编译，或手动改 uci/密码文件后 restart。
 - init 启动前把 `pg_url` 写进 toml 的 `backend`/`url` 两行（幂等，支持
   `?sslmode=require` 这类查询参数）；换回 `backend='sqlite'` 并重启，init
   会自动把 toml 恢复成 SQLite。
@@ -67,8 +78,10 @@ echo '你的密码' > /etc/ferrous-dns/pg-password
   管理台、`GET /config`、导出的 toml 里都拿不到它）。诚实提示：密码文件在
   `/etc/ferrous-dns/` 保留目录内，`sysupgrade -b` 备份会包含——密码要在
   重启/升级后仍然可用，就必须明文落在路由器 flash 上，这是所有方式的共同限制。
-- `pg_url` 不能包含 `|`、`"`、`\` 字符。
-- 数据库用户只需对该库有 owner 权限；建表/迁移由服务在每次启动时完成。
+- `pg_url` 不能包含 `|`、`"`、`\`、`*` 字符。
+- **PostgreSQL 不可达时的行为**：服务启动失败由 procd 重试（每小时最多 5 次），
+  期间 53 端口无 DNS。`/etc/hosts` 保证路由器本机始终能解析 nip.io 主机名；
+  LAN 客户端解析要等 ferrous 恢复。对 DNS 可用性要求高时不要让 PG 单点。
 - 注意上游限制：一个库只能被一个 ferrous-dns 实例使用。
 
 ## 服务管理
@@ -81,8 +94,9 @@ echo '你的密码' > /etc/ferrous-dns/pg-password
 ## 版本升级
 
 - 固件 sysupgrade（保留配置）时，`/etc/ferrous-dns/` 整目录（SQLite 库、
-  WAL、黑名单缓存 `lists/`、toml）都在 `/etc/sysupgrade.keep` 保留清单里，
-  设置不会丢；服务会在启动时回放未合并的 WAL。
+  WAL、黑名单缓存 `lists/`、toml、pg-password）经
+  `/lib/upgrade/keep.d/ferrous-dns` 保留，设置不会丢；服务会在启动时回放
+  未合并的 WAL。`/etc/hosts` 条目由 uci-defaults 首启重新写入。
 - 单包升级（opkg upgrade）：`/etc/config/ferrous-dns` 与
   `/etc/ferrous-dns/ferrous-dns.toml` 是 conffiles，自动保留。
 - 改 `Packages/ferrous-dns/Makefile` 的 `PKG_VERSION` 即可升级。

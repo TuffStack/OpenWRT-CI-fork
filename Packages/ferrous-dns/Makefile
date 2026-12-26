@@ -65,6 +65,10 @@ define Package/ferrous-dns/install
 	$(INSTALL_CONF) ./files/ferrous-dns.config $(1)/etc/config/ferrous-dns
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/ferrous-dns.uci-defaults $(1)/etc/uci-defaults/99-ferrous-dns
+# CI 注入的首启密码种子（编译时生成，仓库里可能不存在）
+ifneq ($(wildcard ./files/ferrous-dns-pg-secrets.uci-defaults),)
+	$(INSTALL_BIN) ./files/ferrous-dns-pg-secrets.uci-defaults $(1)/etc/uci-defaults/30-ferrous-dns-pg-secrets
+endif
 	$(INSTALL_DIR) $(1)/usr/share/ferrous-dns
 	$(INSTALL_DATA) ./files/ferrous-dns.toml $(1)/usr/share/ferrous-dns/ferrous-dns.default.toml
 	# sysupgrade 只读 /lib/upgrade/keep.d/：把数据库目录列进保留清单，

@@ -1,10 +1,19 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # ferrous-dns 安装/首次开机一次性设置：
-#   1) dnsmasq 的 DNS 监听从 53 移到 5353（DHCP 与本机解析不受影响），
+#   1) 系统级静态 hosts 映射：完全不依赖 DNS（系统解析器 files 优先）——
+#      ferrous-dns 以 nip.io 域名连接外部 PostgreSQL 时，无 DNS 也能解析；
+#      dnsmasq 读 /etc/hosts，本机解析同样命中。
+#   2) dnsmasq 的 DNS 监听从 53 移到 5353（DHCP 与本机解析不受影响），
 #      53 让给 ferrous-dns；LAN 客户端 DHCP 下发的 DNS 仍是路由器地址。
-#   2) 使能 ferrous-dns 服务（uci 里 enabled 默认已是 1）。
-# 需要回退：/etc/init.d/ferrous-dns stop && /etc/init.d/ferrous-dns restore-dnsmasq
+#   3) 使能 ferrous-dns 服务（uci 里 enabled 默认已是 1）。
+# 需要回退：/etc/init.d/ferrous-dns stop && /etc/init.d/ferrous-dns restore_dnsmasq
+
+# 幂等追加，条目变更时改这里重新安装即可覆盖旧值（先删后加）
+if grep -qs '192-168-1-184\.nip\.io' /etc/hosts; then
+	sed -i '/192-168-1-184\.nip\.io/d' /etc/hosts
+fi
+echo '192.168.1.184 192-168-1-184.nip.io' >> /etc/hosts
 
 if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
 	uci set dhcp.@dnsmasq[0].port='5353'
