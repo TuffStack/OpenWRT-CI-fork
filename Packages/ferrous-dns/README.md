@@ -50,7 +50,7 @@
 | 池 | 作用 | 上游 |
 | --- | --- | --- |
 | `domestic`（条件池，priority 1） | 命中国内域名（内置 100+ 常用域名 + 整个 `.cn`，含全部子域） | 阿里 DoH `dns.alidns.com` + 腾讯 DoH `doh.pub`（443 加密，国内 CDN 结果正确） |
-| `general`（默认池，priority 2） | 其余全部域名（含境外） | 同国内加密 DoH——境外加密上游直连不可达时保留它们只会拖慢解析 |
+| `general`（默认池，priority 2） | 其余全部域名（含境外） | **AdGuard 无过滤 DoH 优先**（透传型：返回完整 DNSSEC 数据，经 nikki 路由器代理可达）+ 阿里/腾讯 DoH 兜底 |
 | `fallback`（priority 3） | 仅当 DoH 全挂时启用 | 明文 `udp://223.5.5.5` / `udp://119.29.29.29`（IP 直连，无解析依赖） |
 
 要点：
@@ -59,14 +59,14 @@
 - **境外域名**：国内解析的结果可能被污染——被墙站点本就应由 nikki/mihomo
   等代理接管（fake-ip/远程解析），解析层的污染不影响代理访问；直连可用的
   境外站点（如部分 CDN）用国内解析也正常；
-- **DNSSEC 默认关闭**（`dnssec_mode = "Off"`）：国内公共 DoH 均不透传
-  DNSSEC 记录（实测根 DNSKEY 无 RRSIG），开启只会全量校验失败、日志反复
-  出现 `Root key bootstrap failed`；网络可直达境外加密上游（透明代理）时
-  改回 `Permissive` / `Strict`；
+- **DNSSEC 开启（`Permissive`）且校验通过**：SEC 需要返回完整 DNSSEC
+  记录的透传型上游。实测国内直连可达的公共上游（阿里/腾讯/doh.pub/
+  Cloudflare/Google）全部为验证型（剥离 RRSIG），透传型（AdGuard/Quad9/
+  Mullvad/NextDNS）直连全被阻断——因此默认池首选 AdGuard 无过滤，经
+  **nikki 路由器代理**可达（实测双 KSK 锚验签通过）。nikki 离线时
+  Failover 自动落国内 DoH：SEC 在日志里标校验失败，解析不受影响；
 - **加国内域名**：往种子 toml `domestic` 池的 `domains` 里加一行即可（该域
   及其全部子域都会命中），或在 Web 管理台 Settings → 上游里改；
-- **有透明代理后**：把 `general` 池换回境外加密 DoH（AdGuard/Quad9 等，
-  实测它们透传 DNSSEC），并按需把 `dnssec_mode` 改回 `Permissive`/`Strict`；
 - **健康检查**：条件池用其第一个域名（`cn`）的 SOA 探测，不会误杀只能
   解析自有域名的内部上游。
 

@@ -20,12 +20,12 @@ pihole_compat = true                    # 兼容 Pi-hole v6 API，第三方面�
 query_timeout = 3
 default_strategy = "Parallel"
 # DNSSEC 开启（Permissive：验证并打标，不拒绝服务；要强制校验改 "Strict"）。
-# 前提：默认池（general）首选上游是局域网内自建的验证递归器（unbound，
-# 部署见 README"DNSSEC"节）——它自己从根迭代、自带锚验签、返回完整
-# DNSSEC 数据，ferrous 才能真实校验通过。实测全部可达的公共上游
-# （阿里/腾讯/doh.pub/Cloudflare/Google）都不透传 RRSIG，公共路线无解。
-# unbound 不可用时 general 池按 Failover 落到国内 DoH，此时 SEC 会标记
-# 校验失败但不影响解析。
+# SEC 校验通过的前提：general 池首选上游（AdGuard 无过滤）经代理隧道可达
+# ——它是透传型公共 DNS（实测返回完整 DNSKEY+RRSIG）。nikki 路由器代理
+# 在线时隧道生效，SEC 真实通过；nikki 离线时 Failover 落国内 DoH，SEC 在
+# 日志里标校验失败但解析不受影响。实测所有国内直连可达的公共上游
+# （阿里/腾讯/doh.pub/Cloudflare/Google）均为验证型（剥离 RRSIG），直连
+# 公共路线无解；透传型服务（AdGuard/Quad9/Mullvad/NextDNS）直连全被阻断。
 dnssec_mode = "Permissive"
 block_private_ptr = true
 block_non_fqdn = true
@@ -69,15 +69,13 @@ nxdomain_per_second = 50
 slip_ratio = 2
 tcp_max_connections_per_ip = 30
 
-# ── 上游分组（DNSSEC 校验通过版）─────────────────────────────────────────────
-# 实测结论：所有国内可达的公共上游（阿里/腾讯/doh.pub/Cloudflare/Google）
-# 都不透传 DNSSEC 记录（根 DNSKEY 查询无 RRSIG），公共路线无法让 SEC 校验
-# 通过。因此默认池首选局域网自建的验证递归器 unbound（见 README"DNSSEC"
-# 节，部署在数据库所在主机 192.168.1.184）——它自己从根迭代并验签，返回
-# 完整 DNSSEC 数据，ferrous 的 SEC 校验真实通过，顺带免疫上游污染。
-# domestic 条件池保留国内加密 DoH：国内域名要的是 CDN 就近结果，无需验签。
-# general 用 Failover：unbound 优先；其不可用时按序落国内 DoH，保证解析
-# 永远可用（仅此时 SEC 会标校验失败）。
+# ── 上游分组 ────────────────────────────────────────────────────────────────
+# 实测：国内直连可达的公共上游（阿里/腾讯/doh.pub/Cloudflare/Google）全部
+# 为验证型（剥离 RRSIG）；透传型（AdGuard/Quad9/Mullvad/NextDNS）直连全部
+# 被阻断，但经代理隧道可达且透传完整 DNSSEC 数据（实测 KSK 双锚验签通过）。
+# general 默认池 Failover：AdGuard 无过滤优先（SEC 校验数据来源，经 nikki
+# 路由器代理可达），不可用时自动落国内加密 DoH，解析永远可用。
+# domestic 条件池：国内域名走国内加密 DNS，CDN 结果正确，无需验签。
 [[dns.pools]]
 name = "domestic"
 strategy = "Parallel"
@@ -118,11 +116,11 @@ domains = [
 name = "general"
 strategy = "Failover"
 priority = 2
-# 其余域名（含境外）：首选自建 unbound 验证递归（192.168.1.184，与
-# PostgreSQL 同机）——完整 DNSSEC 数据 + 抗污染；unbound 不可用时按序
-# 落国内加密 DoH，保证解析永远可用（此时 SEC 标校验失败，不影响可用性）。
+# 其余域名（含境外）：AdGuard 无过滤优先——透传型公共 DNS（完整 DNSSEC
+# 数据，SEC 校验数据来源），经 nikki 路由器代理可达；不可用时按序落国内
+# 加密 DoH，保证解析永远可用（此时 SEC 标校验失败，不影响可用性）。
 servers = [
-    "udp://192-168-1-184.nip.io:53",
+    "https://unfiltered.adguard-dns.com/dns-query",
     "https://dns.alidns.com/dns-query",
     "https://doh.pub/dns-query",
 ]
@@ -134,11 +132,7 @@ priority = 3
 # 最后兜底：DoH 全挂时启用。IP 直连明文 UDP，无域名解析依赖，保证可用性。
 servers = ["udp://223.5.5.5:53", "udp://119.29.29.29:53"]
 
-# unbound 首次迭代较慢（冷启动百毫秒级），放宽健康检查避免误杀
-[dns.health_check]
-timeout = 3000
-failure_threshold = 5
-success_threshold = 2
+
 
 [auth]
 enabled = true
