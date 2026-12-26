@@ -11,7 +11,7 @@
 | DNS 监听 | `53`（UDP/TCP，双栈 `bind_address = "auto"`） |
 | Web 管理台 | `http://<路由器IP>:8080`，LAN 直开，无需改防火墙 |
 | 首次打开 | 出现初始化向导（创建管理员账号），创建后即进入仪表盘 |
-| dnsmasq | 被 uci-defaults 移到 **5353**，继续负责 DHCP、本机 hosts/租约名 |
+| dnsmasq | 被 uci-defaults 移到 **5353**，继续负责 DHCP、本机 hosts/租约名；fw4 的 DNS 重定向（默认开启）一并关闭，避免 LAN 的 53 查询被 `DNSMASQ HIJACK` 规则劫回 dnsmasq |
 | 黑名单 | 默认为空，首次进 Web UI → DNS Filter 添加订阅即可生效 |
 
 端口拓扑：LAN 客户端（DHCP 下发路由器地址）→ ferrous-dns:53 →（本机域名问

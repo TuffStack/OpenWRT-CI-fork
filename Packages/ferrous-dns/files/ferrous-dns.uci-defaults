@@ -17,6 +17,10 @@ echo '192.168.1.184 192-168-1-184.nip.io # ferrous-dns' >> /etc/hosts
 
 if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
 	uci set dhcp.@dnsmasq[0].port='5353'
+	# 关闭 fw4 的 DNS 重定向（OpenWrt 默认开启）：否则防火墙的 "DNSMASQ HIJACK"
+	# 规则会把 LAN 发往 53 的查询重定向回 dnsmasq(5353)，绕开本包的 53 服务，
+	# 且 dnsmasq 以 127.0.0.1 转发，ferrous 查询日志里客户端身份全部丢失
+	uci set dhcp.@dnsmasq[0].dns_redirect='0'
 	uci commit dhcp
 	# 运行中安装（opkg）时立即生效；首次开机由 procd 正常拉起，无需重启
 	[ -n "${IPKG_INSTROOT:-}" ] || /etc/init.d/dnsmasq restart
