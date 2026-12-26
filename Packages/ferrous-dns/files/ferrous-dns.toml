@@ -24,11 +24,24 @@ block_private_ptr = true
 block_non_fqdn = true
 mozilla_canary = true
 malware_detection_enabled = true
-rebinding_protection_enabled = true
+# rebinding 防护会拦截"公网域名解析到私网 IP"的回答，nip.io / sslip.io 这类
+# 域名即 IP 的通配服务（如 192-168-1-184.nip.io）全部误伤。v1.0.x 的例外
+# 规则已移入数据库（Web 管理台 DNS Filter 的 allow 规则），toml 无白名单
+# 出口，故预装默认关闭；需要该防护时在管理台打开，并对具体域名加 allow。
+rebinding_protection_enabled = false
 mdns_enabled = false                    # 5353 已让给 dnsmasq，避免端口纠缠
 local_domain = "lan"
 # dnsmasq 被 uci-defaults 移到 5353：本机 hosts / DHCP 租约主机名从这里补
 local_dns_server = "127.0.0.1:5353"
+
+# 静态本机解析：不走任何上游 DNS，断网也生效（等同本机 hosts）。
+# 加条目照抄一段改四个值即可；也可在 Web 管理台添加。
+[[dns.local_records]]
+hostname = "192-168-1-184"
+domain = "nip.io"
+ip = "192.168.1.184"
+record_type = "A"
+ttl = 300
 
 [dns.rate_limit]
 enabled = true
@@ -65,7 +78,7 @@ block_mode = "null_ip"
 block_ttl = 60
 
 [logging]
-level = "info"
+level = "warn"                          # 预装默认降噪；调试时在管理台调回 info/debug
 
 [database]
 # 默认 SQLite；切换外部 PostgreSQL：把 backend 改成 "postgres" 并填 url

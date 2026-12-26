@@ -18,6 +18,19 @@
 `local_dns_server = 127.0.0.1:5353` 的 dnsmasq，其余问上游 DoH 池）。
 路由器自身解析走 `/etc/resolv.conf → 127.0.0.1:53`，同样经 ferrous-dns。
 
+## 静态本机解析与 nip.io
+
+内置 `[[dns.local_records]]` 静态记录：`192-168-1-184.nip.io → 192.168.1.184`。
+静态记录不走任何上游 DNS，断网也生效（等同本机 hosts）。加新条目照抄种子
+配置里的一段改四个值即可，或在 Web 管理台添加。
+
+配套取舍：`rebinding_protection_enabled` 默认 **关闭**。rebinding 防护会拦截
+"公网域名解析到私网 IP"的回答，nip.io / sslip.io 这类域名即 IP 的通配服务
+全部误伤；v1.0.x 的例外规则已移入数据库（Web 管理台 DNS Filter 的 allow
+规则），toml 无白名单出口。需要该防护时在管理台打开，并对具体域名加 allow。
+
+日志默认 `[logging] level = "warn"`（降噪）；调试时在管理台调回 info/debug。
+
 ## flash 写入保护（默认已生效）
 
 查询日志（SQLite）是最大的写放大来源，默认配置已做取舍：
