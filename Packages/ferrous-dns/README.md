@@ -97,7 +97,7 @@ secrets 在**编译时注入**，仓库本身保持脱敏：
   管理台、`GET /config`、导出的 toml 里都拿不到它）。诚实提示：密码文件在
   `/etc/ferrous-dns/` 保留目录内，`sysupgrade -b` 备份会包含——密码要在
   重启/升级后仍然可用，就必须明文落在路由器 flash 上，这是所有方式的共同限制。
-- `pg_url` 不能包含 `|`、`"`、`\`、`*` 字符。
+- `pg_url` 不能包含 `|`、`"`、`\`、`'` 字符（`FERROUS_PG_URL` secret 由 CI 校验，uci 手工配置时 init 校验）。
 - **PostgreSQL 不可达时的行为**：服务启动失败由 procd 重试（每小时最多 5 次），
   期间 53 端口无 DNS。`/etc/hosts` 保证路由器本机始终能解析 nip.io 主机名；
   LAN 客户端解析要等 ferrous 恢复。对 DNS 可用性要求高时不要让 PG 单点。

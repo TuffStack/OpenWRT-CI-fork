@@ -7,22 +7,33 @@
 # 未配置 secrets 时静默跳过：init 检测到 pg_url/密码缺失会自动回退 SQLite 启动。
 set -euo pipefail
 
-PKG_DIR="${WRT_PKG_DIR:-wrt/package/ferrous-dns}"
+# Custom Packages 步骤 cwd 是 wrt/，用绝对路径免疫工作目录变化
+PKG_DIR="${WRT_PKG_DIR:-${GITHUB_WORKSPACE:-.}/wrt/package/ferrous-dns}"
 [ -f "$PKG_DIR/Makefile" ] || exit 0
 
+# GitHub secrets 常带粘贴进来的尾部换行/回车，一律去掉
+clean_value() {
+	printf '%s' "$1" | tr -d '\r\n'
+}
+
 if [ -n "${FERROUS_PG_URL:-}" ]; then
+	FERROUS_PG_URL="$(clean_value "$FERROUS_PG_URL")"
 	case "$FERROUS_PG_URL" in
 		postgres://*) ;;
 		*) echo "::error::FERROUS_PG_URL 必须以 postgres:// 开头"; exit 1 ;;
 	esac
+	# | 是 sed 分隔符；' 会破坏 uci 单引号写法；\ 同时是 sed 与 toml 的转义字符
 	case "$FERROUS_PG_URL" in
-		*'|'*|*'"'*|*'\'*|*'*'*) echo "::error::FERROUS_PG_URL 含 sed 元字符（| \" \\ *）"; exit 1 ;;
+		*'|'*|*'"'*|*'\'*|*"'"*) echo "::error::FERROUS_PG_URL 含非法字符（| \" \\ '）"; exit 1 ;;
 	esac
-	sed -i "s|^[[:space:]]*option pg_url .*|\	option pg_url '$FERROUS_PG_URL'|" "$PKG_DIR/files/ferrous-dns.config"
+	# sed 替换文本里的 & 会被展开成整个匹配行，先转义成 \&（文件里仍是字面 &）
+	PG_URL_ESC="$(printf '%s' "$FERROUS_PG_URL" | sed 's/&/\\\&/g')"
+	sed -i "s|^[[:space:]]*option pg_url .*|\	option pg_url '$PG_URL_ESC'|" "$PKG_DIR/files/ferrous-dns.config"
 	echo "ferrous-dns: 已注入 FERROUS_PG_URL（仅固件）"
 fi
 
 if [ -n "${FERROUS_PG_PASSWORD:-}" ]; then
+	FERROUS_PG_PASSWORD="$(clean_value "$FERROUS_PG_PASSWORD")"
 	# base64 转一手，避免密码里的特殊字符破坏生成的 shell 脚本
 	PW_B64="$(printf '%s' "$FERROUS_PG_PASSWORD" | base64)"
 	SEED="$PKG_DIR/files/ferrous-dns-pg-secrets.uci-defaults"

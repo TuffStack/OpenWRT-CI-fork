@@ -100,8 +100,8 @@ start_instance() {
 	procd_set_param command "$PROG" --config "$TOML"
 	# PostgreSQL 密码只经环境变量传入：从 root-only 文件读（见 README），
 	# 不进 uci/toml，管理台与 GET /config 看不到
-	if [ -r "$CFG_DIR/pg-password" ]; then
-		procd_set_param env FERROUS_POSTGRES_DATABASE_PASSWORD="$(cat "$CFG_DIR/pg-password")"
+	if [ -s "$PG_PASSWORD_FILE" ]; then
+		procd_set_param env FERROUS_POSTGRES_DATABASE_PASSWORD="$(cat "$PG_PASSWORD_FILE")"
 	fi
 	procd_set_param respawn 3600 5 5
 	# 日志进 logd（内存），不落 flash
