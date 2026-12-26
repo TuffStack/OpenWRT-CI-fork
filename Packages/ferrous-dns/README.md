@@ -70,35 +70,6 @@
 - **健康检查**：条件池用其第一个域名（`cn`）的 SOA 探测，不会误杀只能
   解析自有域名的内部上游。
 
-### DNSSEC 校验通过（自建 unbound 验证递归）
-
-实测国内可达的**全部**公共上游（阿里/腾讯/doh.pub/Cloudflare/Google）都
-不透传 DNSSEC 记录（根 DNSKEY 查询无 RRSIG），公共路线无法让 SEC 校验
-通过。种子 toml 因此默认首选自建 unbound（部署在数据库主机 192.168.1.184）：
-它自己从根开始迭代、自带锚验签、返回完整 DNSSEC 数据——ferrous 的 SEC
-校验真实通过（查询日志显示 Secure），且天然免疫上游污染（伪造响应无签名
-会被 unbound 丢弃）。
-
-在数据库主机上部署（docker）：
-
-```yaml
-# /opt/unbound/docker-compose.yml
-services:
-  unbound:
-    image: mvance/unbound:latest
-    container_name: unbound
-    ports:
-      - "53:53/udp"
-      - "53:53/tcp"
-    restart: unless-stopped
-```
-
-`docker compose up -d` 后验证：`dig @127.0.0.1 cloudflare.com DNSKEY +dnssec`
-应包含 RRSIG 记录。ferrous 的 `general` 池首选
-`udp://192-168-1-184.nip.io:53`（/etc/hosts 静态条目保证零 DNS 依赖解析）；
-unbound 不可用时按 Failover 落到国内加密 DoH，此时 SEC 在日志里标校验
-失败但解析不受影响。
-
 ## flash 写入保护（默认已生效）
 
 查询日志（SQLite）是最大的写放大来源，默认配置已做取舍：
