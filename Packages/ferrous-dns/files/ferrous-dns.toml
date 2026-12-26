@@ -132,7 +132,19 @@ priority = 3
 # 最后兜底：DoH 全挂时启用。IP 直连明文 UDP，无域名解析依赖，保证可用性。
 servers = ["udp://223.5.5.5:53", "udp://119.29.29.29:53"]
 
-
+# LAN 反向解析（PTR）条件池：192.168.1.x 的 PTR 查询交给 dnsmasq——
+# 它对 DHCP 租约设备有权威主机名，反查方拿到真名字后会缓存，查询次数
+# 自然衰减（k3s/容器环境与 ferrous 自身客户端识别的反查都适用）。
+# 该池只对 192.168.1.x 的 in-addr.arpa 生效，不影响其它任何查询；
+# dnsmasq 未登记的设备返回 NXDOMAIN，同样被发起方缓存。
+[[dns.pools]]
+name = "lan-ptr"
+strategy = "Failover"
+priority = 1
+servers = ["udp://127.0.0.1:5353"]
+domains = [
+    "1.168.192.in-addr.arpa",
+]
 
 [auth]
 enabled = true
