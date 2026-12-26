@@ -16,6 +16,20 @@ clean_value() {
 	printf '%s' "$1" | tr -d '\r\n'
 }
 
+# 含连接信息的固件只应私有分发：写标记文件供 Release 步骤跳过公开发布；
+# 公开发布模式（FERROUS_PUBLIC_RELEASE=true）时不注入并清掉残留标记。
+MARKER="${GITHUB_WORKSPACE:-.}/wrt/.ferrous-has-secrets"
+case "${FERROUS_PUBLIC_RELEASE:-}" in
+	true | True | TRUE | 1 | yes | Yes | YES)
+		rm -f "$MARKER"
+		echo "::notice::FERROUS_PUBLIC_RELEASE 已启用：本次构建不注入连接信息（干净固件，可公开发布）"
+		exit 0
+		;;
+esac
+
+# 每次构建都按"本次是否注入"重写标记，防止持久目录里的旧标记误伤后续干净构建
+rm -f "$MARKER"
+
 if [ -n "${FERROUS_PG_URL:-}" ]; then
 	FERROUS_PG_URL="$(clean_value "$FERROUS_PG_URL")"
 	case "$FERROUS_PG_URL" in
@@ -53,7 +67,9 @@ if [ -n "${FERROUS_PG_PASSWORD:-}" ]; then
 fi
 
 # 含连接信息的固件只应私有分发：公开发布前自行评估或轮换凭据
-[ -n "${FERROUS_PG_URL:-}${FERROUS_PG_PASSWORD:-}" ] &&
-	echo "::notice::ferrous-dns 固件已内嵌 PostgreSQL 连接信息（内网凭据）——含此固件的 release/镜像不要公开发布，否则等于泄露数据库凭据"
+if [ -n "${FERROUS_PG_URL:-}${FERROUS_PG_PASSWORD:-}" ]; then
+	echo date > "$MARKER"
+	echo "::notice::ferrous-dns 固件已内嵌 PostgreSQL 连接信息（内网凭据）——本次构建已跳过公开发布，固件仅保留在构建主机；需要公开版本时把仓库变量 FERROUS_PUBLIC_RELEASE 设为 true 重新构建"
+fi
 
 exit 0

@@ -246,9 +246,11 @@ jobs:
 
       - name: Custom Packages
         env:
-          # ferrous-dns 外部数据库连接信息：仓库保持脱敏，仅编译时注入固件
+          # ferrous-dns 外部数据库连接信息：仓库保持脱敏，仅编译时注入固件；
+          # 设为 true 时本次构建不注入（干净固件，可公开发布）
           FERROUS_PG_URL: ${{ secrets.FERROUS_PG_URL }}
           FERROUS_PG_PASSWORD: ${{ secrets.FERROUS_PG_PASSWORD }}
+          FERROUS_PUBLIC_RELEASE: ${{ vars.FERROUS_PUBLIC_RELEASE }}
         run: |
           cd ./wrt/
 
@@ -362,6 +364,9 @@ jobs:
 
       - name: Release Firmware
         id: rel1
+        # 内嵌连接信息的固件不公开发布（wrt/.ferrous-has-secrets 由
+        # apply-ferrous-secrets.sh 在注入时写入）
+        if: hashFiles('wrt/.ferrous-has-secrets') == ''
         continue-on-error: true
         uses: softprops/action-gh-release@master
         with: &REL_INPUTS
@@ -393,13 +398,19 @@ jobs:
             插件列表：${{env.WRT_LIST}}
 
       - name: Release Firmware (retry #1)
-        if: always() && steps.rel1.outcome == 'failure'
+        if: always() && steps.rel1.outcome == 'failure' && hashFiles('wrt/.ferrous-has-secrets') == ''
         id: rel2
         continue-on-error: true
         uses: softprops/action-gh-release@master
         with: *REL_INPUTS
 
       - name: Release Firmware (retry #2)
-        if: always() && steps.rel1.outcome == 'failure' && steps.rel2.outcome == 'failure'
+        if: always() && steps.rel1.outcome == 'failure' && steps.rel2.outcome == 'failure' && hashFiles('wrt/.ferrous-has-secrets') == ''
         uses: softprops/action-gh-release@master
         with: *REL_INPUTS
+
+      - name: Release skipped (credential-bearing firmware)
+        if: always() && hashFiles('wrt/.ferrous-has-secrets') != ''
+        run: |
+          echo "::notice::本次固件内嵌 PostgreSQL 连接信息，已跳过公开发布；固件仅保留在构建主机 ./wrt/upload/"
+          ls -la ./wrt/upload/ || true
