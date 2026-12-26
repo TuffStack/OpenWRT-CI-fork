@@ -47,6 +47,8 @@ decrypt_pg_secrets() {
 			logger -t ferrous-dns -p daemon.warning "无法获取 br-lan MAC，密文连接信息暂不可解密"
 			return 1
 		}
+		# 与编译侧同一规范：大写、冒号分隔（sysfs 输出为小写）
+		MAC="$(printf '%s' "$MAC" | tr 'a-f' 'A-F')"
 		KEY="$(printf 'ferrous-pg|%s' "$MAC" | sha256sum | awk '{print $1}')"
 	fi
 	PG_URL_DEC="$(openssl enc -aes-256-cbc -d -pbkdf2 -iter 100000 \
