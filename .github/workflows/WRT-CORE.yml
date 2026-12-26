@@ -245,10 +245,15 @@ jobs:
           ./scripts/feeds install -a
 
       - name: Custom Packages
+        env:
+          # ferrous-dns 外部数据库连接信息：仓库保持脱敏，仅编译时注入固件
+          FERROUS_PG_URL: ${{ secrets.FERROUS_PG_URL }}
+          FERROUS_PG_PASSWORD: ${{ secrets.FERROUS_PG_PASSWORD }}
         run: |
           cd ./wrt/
 
           $GITHUB_WORKSPACE/Scripts/Packages.sh
+          $GITHUB_WORKSPACE/.github/scripts/apply-ferrous-secrets.sh
           $GITHUB_WORKSPACE/Scripts/Handles.sh
           $GITHUB_WORKSPACE/.github/scripts/prepare-i2c-tools.sh
 

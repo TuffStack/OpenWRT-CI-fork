@@ -24,11 +24,24 @@ block_private_ptr = true
 block_non_fqdn = true
 mozilla_canary = true
 malware_detection_enabled = true
-rebinding_protection_enabled = true
+# rebinding 防护会拦截"公网域名解析到私网 IP"的回答，nip.io / sslip.io 这类
+# 域名即 IP 的通配服务（如 192-168-1-184.nip.io）全部误伤。v1.0.x 的例外
+# 规则已移入数据库（Web 管理台 DNS Filter 的 allow 规则），toml 无白名单
+# 出口，故预装默认关闭；需要该防护时在管理台打开，并对具体域名加 allow。
+rebinding_protection_enabled = false
 mdns_enabled = false                    # 5353 已让给 dnsmasq，避免端口纠缠
 local_domain = "lan"
 # dnsmasq 被 uci-defaults 移到 5353：本机 hosts / DHCP 租约主机名从这里补
 local_dns_server = "127.0.0.1:5353"
+
+# 静态本机解析：不走任何上游 DNS，断网也生效（等同本机 hosts）。
+# 加条目照抄一段改四个值即可；也可在 Web 管理台添加。
+[[dns.local_records]]
+hostname = "192-168-1-184"
+domain = "nip.io"
+ip = "192.168.1.184"
+record_type = "A"
+ttl = 300
 
 [dns.rate_limit]
 enabled = true
@@ -40,17 +53,67 @@ nxdomain_per_second = 50
 slip_ratio = 2
 tcp_max_connections_per_ip = 30
 
+# ── 国内外分流上游 ────────────────────────────────────────────────────────────
+# 国内池（条件池）：命中国内域名走国内加密 DNS（阿里/腾讯 DoH，443 加密），
+# 由国内解析器应答，拿到的就是正确的国内 CDN 结果。
+# 国外池（默认池，无 domains）：其余全部域名走境外无过滤加密 DNS，全部 443
+# TLS 加密 + DNSSEC 验证，明文 UDP 不出境，防污染也不给链路侧留下可检测的
+# 明文查询。Parallel 取最快应答。
+# 兜底池：仅当境外池健康检查全挂（如国际链路抖动）时启用，保证有解析可用。
+# 加国内域名：往 domestic 的 domains 里抄一行即可（含其全部子域）。
 [[dns.pools]]
-name = "pool1"
+name = "domestic"
 strategy = "Parallel"
 priority = 1
-servers = ["https://dns.quad9.net/dns-query", "https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query"]
+servers = [
+    "https://dns.alidns.com/dns-query",
+    "https://doh.pub/dns-query",
+]
+domains = [
+    "cn",
+    "baidu.com", "hao123.com", "bdstatic.com", "bdimg.com", "bcebos.com", "baidubce.com",
+    "qq.com", "gtimg.com", "idqqimg.com", "tencent.com", "myqcloud.com", "qcloud.com",
+    "tencentcloudapi.com", "wechat.com",
+    "taobao.com", "tmall.com", "alipay.com", "alipayobjects.com", "aliyun.com",
+    "aliyuncs.com", "alibaba.com", "1688.com", "alicdn.com",
+    "163.com", "126.com", "126.net", "netease.com", "netease.im", "ydstatic.com",
+    "jd.com", "jd.hk", "360buyimg.com", "jdcloud.com",
+    "douyin.com", "douyinpic.com", "douyinvod.com", "byteimg.com", "bytedance.com",
+    "toutiao.com", "ixigua.com", "pstatp.com", "snssdk.com", "zjcdn.com",
+    "kuaishou.com", "gifshow.com", "yximgs.com",
+    "meituan.com", "meituan.net", "dianping.com",
+    "pinduoduo.com", "yangkeduo.com", "pddpic.com",
+    "bilibili.com", "biliapi.com", "biliapi.net", "hdslb.com", "bilivideo.com",
+    "iqiyi.com", "qiyipic.com", "youku.com", "sohu.com", "mgtv.com",
+    "sina.com", "weibo.com",
+    "zhihu.com", "zhimg.com", "douban.com", "doubanio.com", "xueqiu.com",
+    "so.com", "360.com", "360kan.com", "csdn.net",
+    "microsoft.com", "windows.com", "windowsupdate.com", "office.com", "office365.com",
+    "microsoftonline.com", "live.com", "msftconnecttest.com", "msftncsi.com",
+    "apple.com", "icloud.com", "icloud-content.com", "mzstatic.com", "cdn-apple.com",
+    "mihoyo.com", "douyu.com", "huya.com", "4399.com",
+    "amap.com", "autonavi.com", "ele.me", "suning.com", "vip.com", "dangdang.com",
+    "ctrip.com", "qunar.com", "abchina.com", "ccb.com", "10010.com",
+    "cdngslb.com", "qiniudn.com", "qnssl.com", "dnsv1.com", "upyun.com",
+]
 
 [[dns.pools]]
-name = "pool2"
-strategy = "Failover"
+name = "foreign"
+strategy = "Parallel"
 priority = 2
-servers = ["https://doh.cleanbrowsing.org/doh/security-filter/"]
+# 境外无过滤（不代拦截，拦截决策交给 ferrous 自己的规则与引擎）+ DNSSEC 验证
+servers = [
+    "https://unfiltered.adguard-dns.com/dns-query",
+    "https://dns10.quad9.net/dns-query",
+    "https://doh.sb/dns-query",
+]
+
+[[dns.pools]]
+name = "fallback"
+strategy = "Failover"
+priority = 3
+# 最后兜底：境外池不可用时的明文国内解析（结果可能被污染，但保证可用性）
+servers = ["udp://223.5.5.5:53", "udp://119.29.29.29:53"]
 
 [auth]
 enabled = true
@@ -65,10 +128,11 @@ block_mode = "null_ip"
 block_ttl = 60
 
 [logging]
-level = "info"
+level = "warn"                          # 预装默认降噪；调试时在管理台调回 info/debug
 
 [database]
-# 默认 SQLite；切换外部 PostgreSQL：把 backend 改成 "postgres" 并填 url
+# 实际后端由 uci 决定：固件默认 backend=postgres（连接信息 CI 注入），
+# pg_url 或密码文件缺失时 init 在启动前把这里改写成 "sqlite" 兜底。
 # （uci: ferrous-dns.main.backend / ferrous-dns.main.pg_url 会在启动时改写这两行，
 #  密码放 root-only 文件 /etc/ferrous-dns/pg-password，经
 #  FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量传入，不写进任何配置文件）。
