@@ -131,11 +131,12 @@ block_ttl = 60
 level = "warn"                          # 预装默认降噪；调试时在管理台调回 info/debug
 
 [database]
-# 实际后端由 uci 决定：固件默认 backend=postgres（连接信息 CI 注入），
-# pg_url 或密码文件缺失时 init 在启动前把这里改写成 "sqlite" 兜底。
-# （uci: ferrous-dns.main.backend / ferrous-dns.main.pg_url 会在启动时改写这两行，
-#  密码放 root-only 文件 /etc/ferrous-dns/pg-password，经
-#  FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量传入，不写进任何配置文件）。
+# 实际后端由 uci 决定：固件默认 backend=postgres（连接信息由 CI 在编译时
+# AES-256-CBC 加密进固件，设备启动时 init 解密——URL 写到这里，密码只进
+# 内存经 FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量传入，不写进任何
+# 配置文件）。密文缺失或解密失败时 init 在启动前把这里改写成 "sqlite" 兜底；
+# 也可手工模式：uci 配 pg_url + 明文密码文件 /etc/ferrous-dns/pg-password（0600）。
+# （uci: ferrous-dns.main.backend / ferrous-dns.main.pg_url 会在启动时改写这两行）。
 #  PostgreSQL 15+。
 backend = "sqlite"
 # url = "postgres://ferrous@127.0.0.1:5432/ferrous"
