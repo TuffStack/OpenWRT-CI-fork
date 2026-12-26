@@ -19,6 +19,12 @@ pihole_compat = true                    # 兼容 Pi-hole v6 API，第三方面�
 [dns]
 query_timeout = 3
 default_strategy = "Parallel"
+# DNSSEC 保持开启（Permissive：验证并打标，不拒绝服务）。
+# 已知现象：境外加密池（foreign）不可达时，根 DNSKEY 自举查询落到明文
+# 兜底池，响应无法通过内置 IANA 双锚验证，日志会反复出现
+# "Root key bootstrap failed" WARN——不影响解析；让 foreign 池可达
+# （透明代理/直连恢复）即消失。实测国内公共 DoH（阿里/腾讯）不透传
+# DNSSEC 记录（无 RRSIG），故无法用它们替代境外池做验证。
 dnssec_mode = "Permissive"
 block_private_ptr = true
 block_non_fqdn = true
