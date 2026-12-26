@@ -42,28 +42,33 @@
 
 日志默认 `[logging] level = "warn"`（降噪）；调试时在管理台调回 info/debug。
 
-## 国内外分流上游（默认已启用）
+## 上游分组（直连环境默认）
 
-默认上游不再是境外 DNS 一把抓，而是三池分流（种子 toml `[[dns.pools]]`）：
+种子 toml `[[dns.pools]]` 默认三池，按**直连网络实测**设计（境外加密 DoH
+不可达、国内公共 DoH 可达但不透传 DNSSEC）：
 
 | 池 | 作用 | 上游 |
 | --- | --- | --- |
-| `domestic`（条件池，priority 1） | 命中国内域名（内置 100+ 常用域名 + 整个 `.cn`，含全部子域） | 阿里 DoH `dns.alidns.com` + 腾讯 DoH `doh.pub`（443 加密，国内应答 = 正确的国内 CDN 结果） |
-| `foreign`（默认池，priority 2） | 其余全部域名 | AdGuard 无过滤 + Quad9 无过滤 + dns.sb 的 DoH（443 TLS 加密，DNSSEC 验证，无过滤——拦截决策交给 ferrous 自己） |
-| `fallback`（priority 3） | 仅当 `foreign` 健康检查全挂（国际链路抖动）时启用 | 明文 `udp://223.5.5.5` / `udp://119.29.29.29`，保证有解析可用 |
+| `domestic`（条件池，priority 1） | 命中国内域名（内置 100+ 常用域名 + 整个 `.cn`，含全部子域） | 阿里 DoH `dns.alidns.com` + 腾讯 DoH `doh.pub`（443 加密，国内 CDN 结果正确） |
+| `general`（默认池，priority 2） | 其余全部域名（含境外） | **AdGuard 无过滤 DoH 优先**（透传型：返回完整 DNSSEC 数据，经 nikki 路由器代理可达）+ 阿里/腾讯 DoH 兜底 |
+| `fallback`（priority 3） | 仅当 DoH 全挂时启用 | 明文 `udp://223.5.5.5` / `udp://119.29.29.29`（IP 直连，无解析依赖） |
 
-效果与取舍：
+要点：
 
-- **防污染**：国外域名全程 443 TLS 加密到境外验证型解析器，没有明文 UDP 查询可被注入/劫持；
-- **不泄露**：没有明文查询出境，链路侧只能看到加密连接，看不到查询内容；
-- **分流正确性**：国内域名由国内解析器应答（CDN 就近），国外域名由国外解析器应答；
-- **DNSSEC**：`dnssec_mode = "Permissive"`（验证并打标记，验证失败不拒绝——严格模式改 `Strict`）。
-  已知现象：`foreign` 池不可达时根 DNSKEY 自举落到明文兜底池，日志反复出现
-  `Root key bootstrap failed` WARN——不影响解析；实测国内公共 DoH（阿里/腾讯）
-  不透传 DNSSEC 记录（无 RRSIG），无法替代境外池做验证，让 foreign 池可达
-  （透明代理）即消失；
-- 加国内域名：往种子 toml `domestic` 池的 `domains` 里加一行即可（该域及其全部子域都会命中），或在 Web 管理台 Settings → 上游里改；
-- 健康检查：条件池用其第一个域名（`cn`）的 SOA 探测，不会误杀只能解析自有域名的内部上游。
+- **国内域名**：国内解析器应答，CDN 就近结果正确，全程 443 加密；
+- **境外域名**：国内解析的结果可能被污染——被墙站点本就应由 nikki/mihomo
+  等代理接管（fake-ip/远程解析），解析层的污染不影响代理访问；直连可用的
+  境外站点（如部分 CDN）用国内解析也正常；
+- **DNSSEC 开启（`Permissive`）且校验通过**：SEC 需要返回完整 DNSSEC
+  记录的透传型上游。实测国内直连可达的公共上游（阿里/腾讯/doh.pub/
+  Cloudflare/Google）全部为验证型（剥离 RRSIG），透传型（AdGuard/Quad9/
+  Mullvad/NextDNS）直连全被阻断——因此默认池首选 AdGuard 无过滤，经
+  **nikki 路由器代理**可达（实测双 KSK 锚验签通过）。nikki 离线时
+  Failover 自动落国内 DoH：SEC 在日志里标校验失败，解析不受影响；
+- **加国内域名**：往种子 toml `domestic` 池的 `domains` 里加一行即可（该域
+  及其全部子域都会命中），或在 Web 管理台 Settings → 上游里改；
+- **健康检查**：条件池用其第一个域名（`cn`）的 SOA 探测，不会误杀只能
+  解析自有域名的内部上游。
 
 ## flash 写入保护（默认已生效）
 
