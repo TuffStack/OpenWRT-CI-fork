@@ -31,7 +31,7 @@ define Package/ferrous-dns
   SECTION:=net
   CATEGORY:=Network
   TITLE:=High-performance DNS server with network-wide ad-blocking
-  DEPENDS:=@(aarch64||x86_64)
+  DEPENDS:=@(aarch64||x86_64) +openssl-util
   URL:=https://github.com/ferrous-networking/ferrous-dns
 endef
 

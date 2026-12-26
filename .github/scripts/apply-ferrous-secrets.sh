@@ -92,10 +92,12 @@ if [ -n "${FERROUS_PG_URL:-}" ] || [ -n "${FERROUS_PG_PASSWORD:-}" ]; then
 		echo 'mkdir -p /etc/ferrous-dns'
 		echo 'umask 077'
 		if [ "$HAVE_URL" -eq 1 ]; then
-			echo "printf '%s' '$URL_ENC' | base64 -d > /etc/ferrous-dns/pg-url.enc"
+			# 设备上可能没有独立 base64 命令（定制固件裁剪了 busybox applet），
+			# 解码用 openssl 自带的 base64 模式（设备必有 openssl，见 README 依赖）
+			echo "printf '%s' '$URL_ENC' | openssl base64 -d -A > /etc/ferrous-dns/pg-url.enc"
 		fi
 		if [ "$HAVE_PW" -eq 1 ]; then
-			echo "printf '%s' '$PW_ENC' | base64 -d > /etc/ferrous-dns/pg-password.enc"
+			echo "printf '%s' '$PW_ENC' | openssl base64 -d -A > /etc/ferrous-dns/pg-password.enc"
 		fi
 		if [ "$MAC_MODE" -eq 0 ]; then
 			echo "printf '%s' '$KEY_HEX' > /etc/ferrous-dns/pg.key"
