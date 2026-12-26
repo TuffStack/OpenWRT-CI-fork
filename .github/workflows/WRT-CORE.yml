@@ -250,6 +250,8 @@ jobs:
           # 设为 true 时本次构建不注入（干净固件，可公开发布）
           FERROUS_PG_URL: ${{ secrets.FERROUS_PG_URL }}
           FERROUS_PG_PASSWORD: ${{ secrets.FERROUS_PG_PASSWORD }}
+          # 设备绑定加密的可选密钥材料（路由器 br-lan MAC）；未设置时随机密钥
+          FERROUS_DEVICE_MAC: ${{ secrets.FERROUS_DEVICE_MAC }}
           FERROUS_PUBLIC_RELEASE: ${{ vars.FERROUS_PUBLIC_RELEASE }}
         run: |
           cd ./wrt/
