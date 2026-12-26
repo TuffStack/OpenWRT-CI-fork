@@ -27,7 +27,9 @@
    动带标记的行，你在同一行加的其它别名不受影响）。系统解析器 files 优先于
    DNS，所以 ferrous-dns 连接外部 PostgreSQL（主机名走系统解析）、路由器本机
    任何程序、以及 dnsmasq(5353) 的本机解析，都在完全无 DNS 的环境下命中该映射。
-2. **ferrous 静态记录**：种子 toml 内置 `[[dns.local_records]]` 同名条目。
+2. **ferrous 静态记录**：种子 toml 内置 `[[dns.local_records]]` 两条——通配符
+   `*.192-168-1-184.nip.io`（覆盖该 IP 的全部 nip.io 子域）+ apex 精确条目
+   （`192-168-1-184.nip.io` 本身，通配符按 RFC 4592 不覆盖域本身）。
    LAN 客户端查询直接由 ferrous 静态应答，不走任何上游 DNS，断网也生效。
    加新条目照抄种子配置里的一段改四个值即可，或在 Web 管理台添加。
 3. **上游解析兜底**：rebinding 防护默认关闭后，其余 nip.io / sslip.io 名字

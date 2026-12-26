@@ -41,7 +41,16 @@ local_domain = "lan"
 local_dns_server = "127.0.0.1:5353"
 
 # 静态本机解析：不走任何上游 DNS，断网也生效（等同本机 hosts）。
+# 通配符条目覆盖该 IP 的全部 nip.io 子域（*.192-168-1-184.nip.io）；
+# 通配符不覆盖域本身（RFC 4592），apex 由下面的精确条目应答。
 # 加条目照抄一段改四个值即可；也可在 Web 管理台添加。
+[[dns.local_records]]
+hostname = "*"
+domain = "192-168-1-184.nip.io"
+ip = "192.168.1.184"
+record_type = "A"
+ttl = 300
+
 [[dns.local_records]]
 hostname = "192-168-1-184"
 domain = "nip.io"
