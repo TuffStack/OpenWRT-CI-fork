@@ -19,12 +19,14 @@ pihole_compat = true                    # 兼容 Pi-hole v6 API，第三方面�
 [dns]
 query_timeout = 3
 default_strategy = "Parallel"
-# DNSSEC 默认关闭：实测国内公共 DoH（阿里/腾讯/doh.pub）均不透传 DNSSEC
-# 记录（根 DNSKEY 查询无 RRSIG），开启后每条查询的根信任锚自举都校验
-# 不过，日志反复出现 "Root key bootstrap failed"（即"SEC 校验不过"）。
-# 网络可直达境外加密上游（透明代理）时可改回 "Permissive"（验证打标）
-# 或 "Strict"（验证失败 SERVFAIL）。
-dnssec_mode = "Off"
+# DNSSEC 开启（Permissive：验证并打标，不拒绝服务；要强制校验改 "Strict"）。
+# 前提：默认池（general）首选上游是局域网内自建的验证递归器（unbound，
+# 部署见 README"DNSSEC"节）——它自己从根迭代、自带锚验签、返回完整
+# DNSSEC 数据，ferrous 才能真实校验通过。实测全部可达的公共上游
+# （阿里/腾讯/doh.pub/Cloudflare/Google）都不透传 RRSIG，公共路线无解。
+# unbound 不可用时 general 池按 Failover 落到国内 DoH，此时 SEC 会标记
+# 校验失败但不影响解析。
+dnssec_mode = "Permissive"
 block_private_ptr = true
 block_non_fqdn = true
 mozilla_canary = true
@@ -67,15 +69,15 @@ nxdomain_per_second = 50
 slip_ratio = 2
 tcp_max_connections_per_ip = 30
 
-# ── 上游分组（直连环境默认）───────────────────────────────────────────────────
-# 直连网络实测：境外加密 DoH（AdGuard/Quad9/dns.sb 等）不可达；国内公共
-# DoH 可达但不透传 DNSSEC。默认因此全部使用国内加密 DoH：
-#   - 国内域名走条件池，国内解析器应答，CDN 结果正确；
-#   - 其余域名（含境外）走 general 默认池同样加密解析——结果可能被污染，
-#     但被墙站点本就该由 nikki/mihomo 等代理接管（fake-ip/远程解析），
-#     解析层的污染不影响代理访问；直连可用的境外站点用国内解析也正常。
-#   - 明文 UDP 兜底仅当两个 DoH 全挂时启用（IP 直连，无域名解析依赖）。
-# 有透明代理后可把 general 池换回境外加密 DoH，并按需开 DNSSEC。
+# ── 上游分组（DNSSEC 校验通过版）─────────────────────────────────────────────
+# 实测结论：所有国内可达的公共上游（阿里/腾讯/doh.pub/Cloudflare/Google）
+# 都不透传 DNSSEC 记录（根 DNSKEY 查询无 RRSIG），公共路线无法让 SEC 校验
+# 通过。因此默认池首选局域网自建的验证递归器 unbound（见 README"DNSSEC"
+# 节，部署在数据库所在主机 192.168.1.184）——它自己从根迭代并验签，返回
+# 完整 DNSSEC 数据，ferrous 的 SEC 校验真实通过，顺带免疫上游污染。
+# domestic 条件池保留国内加密 DoH：国内域名要的是 CDN 就近结果，无需验签。
+# general 用 Failover：unbound 优先；其不可用时按序落国内 DoH，保证解析
+# 永远可用（仅此时 SEC 会标校验失败）。
 [[dns.pools]]
 name = "domestic"
 strategy = "Parallel"
@@ -114,11 +116,13 @@ domains = [
 
 [[dns.pools]]
 name = "general"
-strategy = "Parallel"
+strategy = "Failover"
 priority = 2
-# 其余域名（含境外）的默认池：与 domestic 同源（国内加密 DoH，实测可达）。
-# 直连境外加密 DoH 不可达时保留它们只会拖慢每次解析（健康检查反复失败）。
+# 其余域名（含境外）：首选自建 unbound 验证递归（192.168.1.184，与
+# PostgreSQL 同机）——完整 DNSSEC 数据 + 抗污染；unbound 不可用时按序
+# 落国内加密 DoH，保证解析永远可用（此时 SEC 标校验失败，不影响可用性）。
 servers = [
+    "udp://192-168-1-184.nip.io:53",
     "https://dns.alidns.com/dns-query",
     "https://doh.pub/dns-query",
 ]
@@ -129,6 +133,12 @@ strategy = "Failover"
 priority = 3
 # 最后兜底：DoH 全挂时启用。IP 直连明文 UDP，无域名解析依赖，保证可用性。
 servers = ["udp://223.5.5.5:53", "udp://119.29.29.29:53"]
+
+# unbound 首次迭代较慢（冷启动百毫秒级），放宽健康检查避免误杀
+[dns.health_check]
+timeout = 3000
+failure_threshold = 5
+success_threshold = 2
 
 [auth]
 enabled = true
