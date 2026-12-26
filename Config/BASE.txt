@@ -11,7 +11,7 @@ CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_jdcloud_re-cs-08=y
 # ===== SFP / 猫棒 =====
 # 默认保留上游 phylink 自适应：按插入的猫棒自动选 1000BASE-X / 2500BASE-X / 10GBASE-R。
 # 只有猫棒速率上报异常导致不起链或频繁掉线时，才取消下一行注释，回退到固定 2500base-x。
-# CONFIG_WRT_SFP_FIXED_2G5=y
+CONFIG_WRT_SFP_FIXED_2G5=y
 
 # ===== 构建参数 =====
 CONFIG_CCACHE=y
