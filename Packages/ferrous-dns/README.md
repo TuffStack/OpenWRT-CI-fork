@@ -23,9 +23,10 @@
 `192-168-1-184.nip.io → 192.168.1.184` 有**三层保障**，逐层降低依赖：
 
 1. **系统级 hosts 映射（零 DNS 依赖）**：uci-defaults 向 `/etc/hosts` 写入
-   `192.168.1.184 192-168-1-184.nip.io`。系统解析器 files 优先于 DNS，所以
-   ferrous-dns 连接外部 PostgreSQL（主机名走系统解析）、路由器本机任何程序、
-   以及 dnsmasq(5353) 的本机解析，都在完全无 DNS 的环境下命中该映射。
+   `192.168.1.184 192-168-1-184.nip.io # ferrous-dns`（带归属标记，幂等更新只
+   动带标记的行，你在同一行加的其它别名不受影响）。系统解析器 files 优先于
+   DNS，所以 ferrous-dns 连接外部 PostgreSQL（主机名走系统解析）、路由器本机
+   任何程序、以及 dnsmasq(5353) 的本机解析，都在完全无 DNS 的环境下命中该映射。
 2. **ferrous 静态记录**：种子 toml 内置 `[[dns.local_records]]` 同名条目。
    LAN 客户端查询直接由 ferrous 静态应答，不走任何上游 DNS，断网也生效。
    加新条目照抄种子配置里的一段改四个值即可，或在 Web 管理台添加。
@@ -97,6 +98,9 @@ secrets 在**编译时注入**，仓库本身保持脱敏：
   管理台、`GET /config`、导出的 toml 里都拿不到它）。诚实提示：密码文件在
   `/etc/ferrous-dns/` 保留目录内，`sysupgrade -b` 备份会包含——密码要在
   重启/升级后仍然可用，就必须明文落在路由器 flash 上，这是所有方式的共同限制。
+- **轮换密码**：首启种子只在密码文件缺失时播种（sysupgrade 保留的设备密码
+  不被编译值覆盖）；改密码直接编辑 `/etc/ferrous-dns/pg-password` 后 restart，
+  要重置回编译时密码就删掉该文件后重装本包/重启。
 - `pg_url` 不能包含 `|`、`"`、`\`、`'` 字符（`FERROUS_PG_URL` secret 由 CI 校验，uci 手工配置时 init 校验）。
 - **PostgreSQL 不可达时的行为**：服务启动失败由 procd 重试（每小时最多 5 次），
   期间 53 端口无 DNS。`/etc/hosts` 保证路由器本机始终能解析 nip.io 主机名；

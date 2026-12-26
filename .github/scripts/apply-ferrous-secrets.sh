@@ -40,13 +40,20 @@ if [ -n "${FERROUS_PG_PASSWORD:-}" ]; then
 	{
 		echo '#!/bin/sh'
 		echo '# ferrous-dns PostgreSQL 密码种子（编译时注入，仅存在于固件）'
+		echo '# 只在密码文件缺失时播种：sysupgrade 保留的设备上已改过的密码不动，'
+		echo '# 轮换密码请直接编辑 /etc/ferrous-dns/pg-password 后 restart'
+		echo '[ -s /etc/ferrous-dns/pg-password ] && exit 0'
 		echo 'mkdir -p /etc/ferrous-dns'
 		echo 'umask 077'
 		echo "printf '%s' '$PW_B64' | base64 -d > /etc/ferrous-dns/pg-password"
 		echo 'chmod 600 /etc/ferrous-dns/pg-password'
 		echo 'exit 0'
 	} > "$SEED"
-	echo "ferrous-dns: 已生成首启密码种子（仅固件）"
+	echo "ferrous-dns: 已生成首启密码种子（仅固件；已存在密码文件时不覆盖）"
 fi
+
+# 含连接信息的固件只应私有分发：公开发布前自行评估或轮换凭据
+[ -n "${FERROUS_PG_URL:-}${FERROUS_PG_PASSWORD:-}" ] &&
+	echo "::notice::ferrous-dns 固件已内嵌 PostgreSQL 连接信息（内网凭据）——含此固件的 release/镜像不要公开发布，否则等于泄露数据库凭据"
 
 exit 0
