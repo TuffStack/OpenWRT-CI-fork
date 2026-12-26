@@ -9,11 +9,11 @@
 #   3) 使能 ferrous-dns 服务（uci 里 enabled 默认已是 1）。
 # 需要回退：/etc/init.d/ferrous-dns stop && /etc/init.d/ferrous-dns restore_dnsmasq
 
-# 幂等追加，条目变更时改这里重新安装即可覆盖旧值（先删后加）
-if grep -qs '192-168-1-184\.nip\.io' /etc/hosts; then
-	sed -i '/192-168-1-184\.nip\.io/d' /etc/hosts
-fi
-echo '192.168.1.184 192-168-1-184.nip.io' >> /etc/hosts
+# 写入带归属标记的行；更新时只删自己带标记的行，不动用户手工维护的别名；
+# 另外精确清理历史版本写入的"IP 域名"两字段旧行（含别名的行不受影响）
+sed -i '/# ferrous-dns$/d' /etc/hosts
+sed -i '/^[0-9A-Fa-f:.]\{1,\}[[:space:]]\{1,\}192-168-1-184\.nip\.io[[:space:]]*$/d' /etc/hosts
+echo '192.168.1.184 192-168-1-184.nip.io # ferrous-dns' >> /etc/hosts
 
 if uci -q get dhcp.@dnsmasq[0] >/dev/null 2>&1; then
 	uci set dhcp.@dnsmasq[0].port='5353'

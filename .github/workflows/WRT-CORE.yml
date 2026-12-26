@@ -246,9 +246,11 @@ jobs:
 
       - name: Custom Packages
         env:
-          # ferrous-dns 外部数据库连接信息：仓库保持脱敏，仅编译时注入固件
+          # ferrous-dns 外部数据库连接信息：仓库保持脱敏，仅编译时注入固件；
+          # 设为 true 时本次构建不注入（干净固件，可公开发布）
           FERROUS_PG_URL: ${{ secrets.FERROUS_PG_URL }}
           FERROUS_PG_PASSWORD: ${{ secrets.FERROUS_PG_PASSWORD }}
+          FERROUS_PUBLIC_RELEASE: ${{ vars.FERROUS_PUBLIC_RELEASE }}
         run: |
           cd ./wrt/
 
