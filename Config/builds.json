@@ -28,7 +28,7 @@
       "name": "viking",
       "repo": "VIKINGYFY/packages",
       "branch": "main",
-      "prune": ["axonhub", "gecoosac", "miniupnpd", "sing-box", "luci-app-homeproxy", "luci-app-timewol", "luci-app-upnp", "luci-app-wolplus", "luci-app-wolultra"]
+      "prune": ["axonhub", "gecoosac", "miniupnpd", "sing-box", "homeproxy", "luci-app-timewol", "luci-app-upnp", "luci-app-wolplus", "luci-app-wolultra"]
     }
   },
   "commonFeeds": ["ferrous-dns", "lucky", "partexp", "vantage", "viking"],
