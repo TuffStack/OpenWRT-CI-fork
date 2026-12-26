@@ -131,7 +131,8 @@ block_ttl = 60
 level = "warn"                          # 预装默认降噪；调试时在管理台调回 info/debug
 
 [database]
-# 默认 SQLite；切换外部 PostgreSQL：把 backend 改成 "postgres" 并填 url
+# 实际后端由 uci 决定：固件默认 backend=postgres（连接信息 CI 注入），
+# pg_url 或密码文件缺失时 init 在启动前把这里改写成 "sqlite" 兜底。
 # （uci: ferrous-dns.main.backend / ferrous-dns.main.pg_url 会在启动时改写这两行，
 #  密码放 root-only 文件 /etc/ferrous-dns/pg-password，经
 #  FERROUS_POSTGRES_DATABASE_PASSWORD 环境变量传入，不写进任何配置文件）。
