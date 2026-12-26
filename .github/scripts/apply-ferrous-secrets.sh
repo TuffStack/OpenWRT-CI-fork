@@ -6,7 +6,7 @@
 #   FERROUS_DEVICE_MAC    → 可选；设置后密钥与设备 MAC 绑定（固件单独泄露无法解密），
 #                           不设置则使用随构建生成的随机密钥（混淆级，密钥随固件落盘）
 # 仓库与固件内均无明文连接信息；设备启动时 init 现场解密进内存后连接。
-# 公开发布模式（FERROUS_PUBLIC_RELEASE=true）不注入并清掉标记文件。
+# 公开发布模式（FERROUS_PUBLIC_RELEASE=true）不注入任何连接信息（干净固件）。
 # secrets 未配置时静默跳过：init 检测不到密文会自动回退 SQLite 启动。
 set -euo pipefail
 
@@ -14,19 +14,17 @@ set -euo pipefail
 PKG_DIR="${WRT_PKG_DIR:-${GITHUB_WORKSPACE:-.}/wrt/package/ferrous-dns}"
 [ -f "$PKG_DIR/Makefile" ] || exit 0
 
-MARKER="${GITHUB_WORKSPACE:-.}/wrt/.ferrous-has-secrets"
 SEED="$PKG_DIR/files/ferrous-dns-pg-secrets.uci-defaults"
 
 case "${FERROUS_PUBLIC_RELEASE:-}" in
 	true | True | TRUE | 1 | yes | Yes | YES)
-		rm -f "$MARKER"
 		echo "::notice::FERROUS_PUBLIC_RELEASE 已启用：本次构建不注入连接信息（干净固件，可公开发布）"
 		exit 0
 		;;
 esac
 
-# 每次构建都按"本次是否注入"重写标记，防止持久目录里的旧标记误伤后续干净构建
-rm -f "$MARKER" "$SEED"
+# 每次构建重写种子，防止持久工作区里上一轮的旧密文混入本次构建
+rm -f "$SEED"
 
 clean_value() {
 	printf '%s' "$1" | tr -d '\r\n'
@@ -108,10 +106,13 @@ if [ -n "${FERROUS_PG_URL:-}" ] || [ -n "${FERROUS_PG_PASSWORD:-}" ]; then
 	echo "ferrous-dns: 已生成加密连接信息种子（MAC 绑定=$MAC_MODE，仅固件，无明文）"
 fi
 
-# 含连接信息的固件只应私有分发：写标记文件供 Release 步骤跳过公开发布
+# 注入发生时给出可见提示：固件照常发布 Release，连接信息在固件里全程是密文
 if [ "$HAVE_URL" -eq 1 ] || [ "$HAVE_PW" -eq 1 ]; then
-	echo date > "$MARKER"
-	echo "::notice::ferrous-dns 固件已内嵌加密的 PostgreSQL 连接信息——本次构建已跳过公开发布，固件仅保留在构建主机；需要公开版本时把仓库变量 FERROUS_PUBLIC_RELEASE 设为 true 重新构建"
+	if [ "$MAC_MODE" -eq 1 ]; then
+		echo "::notice::ferrous-dns 固件已内嵌加密的 PostgreSQL 连接信息（AES 密文，无明文）——密钥与设备 MAC 绑定，固件公开分发也无法解密"
+	else
+		echo "::notice::ferrous-dns 固件已内嵌加密的 PostgreSQL 连接信息（AES 密文，无明文），将照常发布 Release——建议设置 FERROUS_DEVICE_MAC secret（路由器 br-lan 的 MAC），使固件公开分发也无法解密"
+	fi
 fi
 
 exit 0

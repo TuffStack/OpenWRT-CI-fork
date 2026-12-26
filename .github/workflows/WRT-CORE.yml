@@ -364,9 +364,6 @@ jobs:
 
       - name: Release Firmware
         id: rel1
-        # 内嵌连接信息的固件不公开发布（wrt/.ferrous-has-secrets 由
-        # apply-ferrous-secrets.sh 在注入时写入）
-        if: hashFiles('wrt/.ferrous-has-secrets') == ''
         continue-on-error: true
         uses: softprops/action-gh-release@master
         with: &REL_INPUTS
@@ -398,30 +395,13 @@ jobs:
             插件列表：${{env.WRT_LIST}}
 
       - name: Release Firmware (retry #1)
-        if: always() && steps.rel1.outcome == 'failure' && hashFiles('wrt/.ferrous-has-secrets') == ''
+        if: always() && steps.rel1.outcome == 'failure'
         id: rel2
         continue-on-error: true
         uses: softprops/action-gh-release@master
         with: *REL_INPUTS
 
       - name: Release Firmware (retry #2)
-        if: always() && steps.rel1.outcome == 'failure' && steps.rel2.outcome == 'failure' && hashFiles('wrt/.ferrous-has-secrets') == ''
+        if: always() && steps.rel1.outcome == 'failure' && steps.rel2.outcome == 'failure'
         uses: softprops/action-gh-release@master
         with: *REL_INPUTS
-
-      - name: Release skipped (credential-bearing firmware)
-        if: always() && hashFiles('wrt/.ferrous-has-secrets') != ''
-        run: |
-          echo "::notice::本次固件内嵌 PostgreSQL 连接信息（AES 加密密文，无明文），已跳过公开发布，改为上传 Actions artifact（保留 30 天）；构建主机 ./wrt/upload/ 同样保留一份"
-          ls -la ./wrt/upload/ || true
-
-      - name: Upload Firmware (credential-bearing)
-        # 含密固件不进公开 Release，但固件本身要能从 GitHub 拿到：
-        # 上传为 workflow artifact，Actions run 页面可下载
-        if: always() && hashFiles('wrt/.ferrous-has-secrets') != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: firmware-${{env.WRT_CONFIG}}-${{env.WRT_DATE}}-${{github.run_attempt}}
-          path: ./wrt/upload/
-          retention-days: 30
-          if-no-files-found: warn

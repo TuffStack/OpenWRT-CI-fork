@@ -119,12 +119,13 @@ URL 写进 toml，密码只进内存并经 `FERROUS_POSTGRES_DATABASE_PASSWORD`
 - `pg_url` 不能包含 `|`、`"`、`\`、`'` 字符（`FERROUS_PG_URL` secret 由 CI 校验，uci 手工配置时 init 校验）。
 - 依赖 `openssl` CLI：固件构建已含 `openssl-util`（Config/ENABLE.conf）；
   单包安装的设备需 `opkg install openssl-util`。
-- **发布分轨（凭据不外漏）**：默认构建注入连接信息，但 Release 步骤检测到注入
-  标记（`wrt/.ferrous-has-secrets`）会**自动跳过公开发布**，固件改为上传
-  Actions artifact（保留 30 天，从对应 run 页面下载），构建主机
-  `./wrt/upload/` 同样保留一份；需要发公开版时把仓库变量 `FERROUS_PUBLIC_RELEASE` 设为
-  `true` 再构建——那一版不注入任何连接信息（干净固件），刷机后按手工模式
-  放一次连接信息即可，未放时自动回退 SQLite 不影响 DNS。
+- **公开发布**：固件照常发布 GitHub Release。注入的连接信息全程是 AES 密文，
+  固件与 Release 里都无明文；未配 `FERROUS_DEVICE_MAC` 时解密密钥随固件
+  存放（提取固件即可解密，属混淆级），配了则固件公开分发也无法解密。
+  要发完全不含连接信息的干净版（供他人自行配置），把仓库变量
+  `FERROUS_PUBLIC_RELEASE` 设为 `true` 再构建——那一版不注入任何连接
+  信息，刷机后按手工模式放一次连接信息即可，未放时自动回退 SQLite
+  不影响 DNS。
 - **PostgreSQL 不可达时的行为**：服务启动失败由 procd 重试（每小时最多 5 次），
   期间 53 端口无 DNS。`/etc/hosts` 保证路由器本机始终能解析 nip.io 主机名；
   LAN 客户端解析要等 ferrous 恢复。对 DNS 可用性要求高时不要让 PG 单点。
