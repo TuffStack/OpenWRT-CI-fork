@@ -12,6 +12,56 @@ CFG_DIR=/etc/ferrous-dns
 TOML="$CFG_DIR/ferrous-dns.toml"
 DEFAULT_TOML=/usr/share/ferrous-dns/ferrous-dns.default.toml
 PG_PASSWORD_FILE="$CFG_DIR/pg-password"
+PG_URL_ENC="$CFG_DIR/pg-url.enc"
+PG_PW_ENC="$CFG_DIR/pg-password.enc"
+PG_KEY_FILE="$CFG_DIR/pg.key"
+PG_URL_DEC=""
+PG_PW_DEC=""
+
+mac_of_lan() {
+	# 优先网桥 br-lan，其次 eth*；须与编译 secret FERROUS_DEVICE_MAC 一致
+	local D IFS_NL="
+"
+	for D in br-lan $(ls /sys/class/net 2>/dev/null | grep '^eth' || true); do
+		if [ -r "/sys/class/net/$D/address" ]; then
+			cat "/sys/class/net/$D/address"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# 解密编译时注入的连接信息密文（成功则设置 PG_URL_DEC / PG_PW_DEC）
+decrypt_pg_secrets() {
+	[ -s "$PG_URL_ENC" ] || return 1
+	command -v openssl >/dev/null 2>&1 || {
+		logger -t ferrous-dns -p daemon.warning "未找到 openssl，无法解密 PostgreSQL 连接信息"
+		return 1
+	}
+	local MAC KEY
+	if [ -s "$PG_KEY_FILE" ]; then
+		KEY="$(cat "$PG_KEY_FILE")"
+	else
+		MAC="$(mac_of_lan || true)"
+		[ -n "$MAC" ] || {
+			logger -t ferrous-dns -p daemon.warning "无法获取 br-lan MAC，密文连接信息暂不可解密"
+			return 1
+		}
+		KEY="$(printf 'ferrous-pg|%s' "$MAC" | sha256sum | awk '{print $1}')"
+	fi
+	PG_URL_DEC="$(openssl enc -aes-256-cbc -d -pbkdf2 -iter 100000 \
+		-in "$PG_URL_ENC" -pass "pass:$KEY" 2>/dev/null)" || {
+		logger -t ferrous-dns -p daemon.warning "解密 PostgreSQL URL 失败（设备 MAC 变化或密文来自其它设备？）"
+		return 1
+	}
+	case "$PG_URL_DEC" in
+		postgres://*) ;;
+		*) return 1 ;;
+	esac
+	PG_PW_DEC="$(openssl enc -aes-256-cbc -d -pbkdf2 -iter 100000 \
+		-in "$PG_PW_ENC" -pass "pass:$KEY" 2>/dev/null)" || return 1
+	return 0
+}
 
 # 首次启动把种子配置落到 /etc（之后 Web 管理台的修改写回该文件）
 prepare_config() {
@@ -49,29 +99,29 @@ apply_backend() {
 				"$TOML" || return 1
 			;;
 		postgres)
-			# pg_url 由 CI 编译时注入；仓库构建/未注入时为空 → 回退 SQLite
-			config_get pg_url "$1" pg_url
-			[ -n "$pg_url" ] || {
-				logger -t ferrous-dns -p daemon.warning "backend=postgres 但 pg_url 未配置（CI 未注入 FERROUS_PG_URL？），本次以 SQLite 启动"
+			# URL 来源：优先解密产物（加密种子），否则 uci pg_url（明文手工模式）
+			local URL_SRC="$PG_URL_DEC"
+			[ -n "$URL_SRC" ] || config_get URL_SRC "$1" pg_url
+			[ -n "$URL_SRC" ] || {
+				logger -t ferrous-dns -p daemon.warning "backend=postgres 但无可用连接信息（CI 未注入或解密失败），本次以 SQLite 启动"
 				sqlite_fallback
 				return 0
 			}
-			# 密码文件缺失/为空时回退 SQLite：DNS 服务不能因缺密码起不来。
-			# 建好密码文件后 restart 即切到 PostgreSQL（见包 README）。
-			if [ ! -s "$PG_PASSWORD_FILE" ]; then
-				logger -t ferrous-dns -p daemon.warning "backend=postgres 但 $PG_PASSWORD_FILE 不存在或为空，本次以 SQLite 启动"
+			# 密码来源：解密产物或明文文件；两者皆无时回退 SQLite，DNS 不能起不来
+			if [ -z "$PG_PW_DEC" ] && [ ! -s "$PG_PASSWORD_FILE" ]; then
+				logger -t ferrous-dns -p daemon.warning "backend=postgres 但密码不可用（密文/明文均缺失），本次以 SQLite 启动"
 				sqlite_fallback
 				return 0
 			fi
-			case "$pg_url" in
+			case "$URL_SRC" in
 				postgres://*) ;;
 				*) logger -t ferrous-dns -p daemon.err "pg_url 必须以 postgres:// 开头"; return 1 ;;
 			esac
-			case "$pg_url" in
+			case "$URL_SRC" in
 				*'|'*|*'"'*|*'\'*) logger -t ferrous-dns -p daemon.err "pg_url 不能包含 | \" \\ 字符"; return 1 ;;
 			esac
 			# sed 替换文本里的 & 会被展开成整个匹配行，先转义成 \&（toml 里仍是字面 &）
-			pg_esc="$(printf '%s\n' "$pg_url" | sed 's/&/\\\&/g')"
+			pg_esc="$(printf '%s\n' "$URL_SRC" | sed 's/&/\\\&/g')"
 			sed -i \
 				-e 's|^backend = .*|backend = "postgres"|' \
 				-e "s|^# url = .*|url = \"$pg_esc\"|" \
@@ -88,20 +138,26 @@ apply_backend() {
 
 start_instance() {
 	local section="$1"
-	local enabled
+	local enabled PG_PW
 
 	config_get_bool enabled "$section" enabled 0
 	[ "$enabled" -eq 1 ] || return 0
 
 	prepare_config || return 1
+	# 解密编译时注入的连接信息（密文种子存在时）；失败则走 uci/明文文件或 SQLite 兜底
+	PG_URL_DEC=""
+	PG_PW_DEC=""
+	decrypt_pg_secrets || true
 	apply_backend "$section" || return 1
 
 	procd_open_instance "$section"
 	procd_set_param command "$PROG" --config "$TOML"
-	# PostgreSQL 密码只经环境变量传入：从 root-only 文件读（见 README），
+	# PostgreSQL 密码只经环境变量传入（解密产物优先，其次明文文件）：
 	# 不进 uci/toml，管理台与 GET /config 看不到
-	if [ -s "$PG_PASSWORD_FILE" ]; then
-		procd_set_param env FERROUS_POSTGRES_DATABASE_PASSWORD="$(cat "$PG_PASSWORD_FILE")"
+	PG_PW="$PG_PW_DEC"
+	[ -n "$PG_PW" ] || { [ -s "$PG_PASSWORD_FILE" ] && PG_PW="$(cat "$PG_PASSWORD_FILE")"; }
+	if [ -n "$PG_PW" ]; then
+		procd_set_param env FERROUS_POSTGRES_DATABASE_PASSWORD="$PG_PW"
 	fi
 	procd_set_param respawn 3600 5 5
 	# 日志进 logd（内存），不落 flash
