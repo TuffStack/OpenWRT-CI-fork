@@ -6,10 +6,6 @@
 
 [LiBwrt-Ai](https://api.zipimg.cn/register?aff=FFPS3UMJ8HJD)
 
-# 本地编译器
-
-https://github.com/VIKINGYFY/OWRT-Tools.git
-
 # 自用修改版插件
 
 https://github.com/VIKINGYFY/packages.git
